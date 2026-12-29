@@ -35,7 +35,13 @@ export const SETTING_DEFAULTS = {
   takeaway_charge_enabled: '0',
   takeaway_charge_type: 'pct',
   takeaway_charge_value: '10',
+  /** uuid of the account that card or bank transfer sales go into. Empty: they are not added to any account. */
+  bank_card_sales_account: '',
+  bank_transfer_sales_account: '',
+  loyalty_earn_rate: '1',
+  loyalty_redeem_rate: '100',
   // Mobile only
+  loyalty_enabled: '1',
   restaurant_mode: '0',
   invoice_prefix: '',
 };
@@ -101,6 +107,8 @@ function validate(key: SettingKey, value: string) {
     currency_decimals: [wholeNumber(0, 4), 'Decimal places must be from 0 to 4.'],
     default_min_stock: [wholeNumber(0, 9999), 'Minimum stock must be from 0 to 9999.'],
     restaurant_table_count: [wholeNumber(0, 500), 'The number of tables must be from 0 to 500.'],
+    loyalty_earn_rate: [amount && Number(value) <= 1000, 'Points earned must be a number from 0 to 1000.'],
+    loyalty_redeem_rate: [amount && Number(value) >= 1 && Number(value) <= 100000, 'Points for a discount of 1 must be from 1 to 100000.'],
     bill_name: [value !== '', 'Enter the business name.'],
     bill_language: [['en', 'si', 'ta'].includes(value), 'Choose a bill language.'],
     bill_width: [wholeNumber(16, 128), 'Bill width must be from 16 to 128 characters.'],

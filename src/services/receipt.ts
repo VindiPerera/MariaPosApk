@@ -1,8 +1,13 @@
+import type { CreditBill, CreditPayment, CustomerDetails } from './customers';
 import { formatOrderNumber, type KotTicket } from './kot';
 import { formatMoney } from './money';
 import { formatQuantity } from './numbers';
+import { formatCell, type Cell, type Table } from './reports';
+import type { ReturnSlip } from './returns';
 import type { Bill } from './sales';
 import type { Settings } from './settings';
+import type { ShiftSummary } from './shifts';
+import type { Delivery, DeliveryLine } from './suppliers';
 
 const EN = {
   phone: 'Phone', copy: 'COPY', provisional: 'PROVISIONAL BILL', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
@@ -121,4 +126,110 @@ export function kotHtml(ticket: KotTicket, settings: Settings, options: { copy?:
     ticket.table_number ? `<div class="c b huge">TABLE ${ticket.table_number}</div>` : '',
     `<div class="c b huge">ORDER #${formatOrderNumber(ticket.order_number)}</div>`,
   ].join(''));
+}
+
+export function returnHtml(slip: ReturnSlip, settings: Settings): string {
+  const t = labelsFor(settings);
+  const e = escapeHtml;
+  const money = (value: number) => e(formatMoney(value, settings));
+  const offCredit = slip.total - slip.pay_out;
+  return page(settings, [
+    `<div class="c b big">${e(settings.bill_name)}</div><div class="c">${e(settings.bill_address)}</div>`,
+    '<hr><div class="c b big">RETURN</div><table>',
+    row('Return No', e(slip.return_number)),
+    row(t.invoice, e(slip.invoice_number)),
+    row(t.date, e(slip.date)),
+    row(t.cashier, e(slip.cashier)),
+    '</table><hr><table>',
+    ...slip.items.map((i) => row(
+      `${e(i.product_name)}<br>${e(`${formatQuantity(i.quantity)}${i.unit ? ` ${i.unit}` : ''}`)}`, `<br>${money(i.amount)}`,
+    )),
+    '</table><hr><table>',
+    row('Refund', money(slip.total), 'b big'),
+    offCredit > 0.005 ? row('Taken off credit', money(offCredit)) : '',
+    slip.pay_out > 0.005 ? row(`Paid back (${e(slip.refund_method.replace('_', ' '))})`, money(slip.pay_out)) : '',
+    `</table><hr><div class="c">${e(slip.notes)}</div>`,
+  ].join(''));
+}
+
+/** Rows of a shift report, used on screen and on paper. */
+export const shiftRows = (s: ShiftSummary): { label: string; amount: number; strong?: boolean }[] => [
+  { label: 'Cash sales', amount: s.cash },
+  { label: 'Card', amount: s.card },
+  { label: 'Bank transfer', amount: s.bank_transfer },
+  { label: 'Cheque', amount: s.cheque },
+  { label: 'Credit (not paid yet)', amount: s.credit },
+  { label: 'Returns', amount: -s.returns },
+  { label: 'Net sales', amount: s.net_sales, strong: true },
+  { label: 'Cash at the start', amount: s.start_amount },
+  { label: 'Cash in', amount: s.cash_in },
+  { label: 'Cash out', amount: -s.cash_out },
+  { label: 'Cash refunds', amount: -s.cash_refunds },
+  { label: 'Cash that should be in the drawer', amount: s.expected_cash, strong: true },
+  ...(s.counted === null ? [] : [
+    { label: 'Cash counted', amount: s.counted },
+    { label: s.difference! < 0 ? 'Short' : 'Extra', amount: Math.abs(s.difference!), strong: true },
+  ]),
+];
+
+export function shiftHtml(shift: ShiftSummary, settings: Settings): string {
+  const e = escapeHtml;
+  return page(settings, [
+    `<div class="c b big">${e(settings.bill_name)}</div><div class="c b">SHIFT REPORT</div><hr><table>`,
+    row('Cashier', e(shift.cashier)), row('Start', e(shift.start_time)), row('End', e(shift.end_time ?? 'Still open')), row('Bills', String(shift.bills)),
+    '</table><hr><table>',
+    ...shiftRows(shift).map((r) => row(e(r.label), e(formatMoney(r.amount, settings)), r.strong ? 'b' : '')),
+    `</table>${shift.notes ? `<hr>${e(shift.notes)}` : ''}`,
+  ].join(''));
+}
+
+/** What a customer still owes and what they paid lately. */
+export function creditHtml(
+  customer: Pick<CustomerDetails, 'name' | 'phone'>, credit: { bills: CreditBill[]; payments: CreditPayment[]; owed: number }, settings: Settings,
+): string {
+  const e = escapeHtml;
+  const money = (value: number) => e(formatMoney(value, settings));
+  const payments = credit.payments.slice(0, 10);
+  return page(settings, [
+    `<div class="c b big">${e(settings.bill_name)}</div><div class="c">${e(settings.bill_address)}</div><hr><div class="c b">CREDIT STATEMENT</div>`,
+    `<div class="c">${e([customer.name, customer.phone].filter(Boolean).join(' '))}</div><hr>`,
+    credit.bills.length ? `<table>${row('Unpaid bills', '', 'b')}${credit.bills.map((b) => row(`${e(b.invoice_number)}<br>${e(b.created_at.slice(0, 10))}`, money(b.remaining))).join('')}</table><hr>` : '',
+    payments.length ? `<table>${row('Last payments', '', 'b')}${payments.map((p) => row(
+      `${e(p.payment_date.slice(0, 16))}<br>${e(p.payment_method.replace('_', ' '))} (${e(p.invoice_number)})`, money(p.amount))).join('')}</table><hr>` : '',
+    `<table>${row('Still to pay', money(credit.owed), 'b big')}</table>`,
+  ].join(''));
+}
+
+/** Goods received note. */
+export function deliveryHtml(delivery: Delivery, lines: DeliveryLine[], settings: Settings): string {
+  const e = escapeHtml;
+  const money = (value: number) => e(formatMoney(value, settings));
+  return page(settings, [
+    `<div class="c b big">${e(settings.bill_name)}</div><div class="c b">GOODS RECEIVED NOTE</div><hr><table>`,
+    row('GRN No', e(delivery.grn_number)), row('Date', e(delivery.received_at.slice(0, 10))), row('Supplier', e(delivery.supplier)),
+    delivery.reference_number ? row('Supplier bill', e(delivery.reference_number)) : '',
+    '</table><hr><table>',
+    ...lines.map((l) => row(
+      `${e(l.product_name)}<br>${e(`${formatQuantity(l.quantity)}${l.unit ? ` ${l.unit}` : ''}`)} x ${money(l.unit_cost)}${
+        l.lot ? `<br>Lot ${e(l.lot)}` : ''}${l.expiry ? `<br>Expires ${e(l.expiry)}` : ''}`, `<br>${money(l.total_cost)}`,
+    )),
+    '</table><hr><table>',
+    row('TOTAL', money(delivery.total), 'b big'), row('Paid', money(delivery.paid)), row('Still to pay', money(delivery.owed)),
+    `</table>${delivery.notes ? `<hr>${e(delivery.notes)}` : ''}`,
+  ].join(''));
+}
+
+/** A report on A4 paper. */
+export function reportHtml(title: string, period: string, tables: Table[], settings: Settings): string {
+  const e = escapeHtml;
+  const cells = (row: Cell[], t: Table, tag: string) => row.map((value, i) =>
+    `<${tag} class="${t.columns[i].kind === 'text' ? '' : 'n'}">${e(formatCell(value, t.columns[i].kind, settings))}</${tag}>`).join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 14mm; }
+body { font: 12px sans-serif; color: #000; } h1 { font-size: 20px; margin: 0; } h2 { font-size: 15px; margin: 18px 0 4px; }
+table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ccc; }
+.n { text-align: right; white-space: nowrap; } tr { page-break-inside: avoid; } .t td { font-weight: bold; border-top: 2px solid #000; } p { margin: 2px 0; }
+</style></head><body><h1>${e(title)}</h1><p>${e(settings.bill_name)}</p><p>${e(period)}</p>${tables.map((t) => `<h2>${e(t.title)}</h2>${
+    t.note ? `<p>${e(t.note)}</p>` : ''}<table><thead><tr>${t.columns.map((c) => `<th class="${c.kind === 'text' ? '' : 'n'}">${e(c.label)}</th>`).join('')}</tr></thead><tbody>${
+    t.rows.map((r) => `<tr>${cells(r, t, 'td')}</tr>`).join('')}${t.total ? `<tr class="t">${cells(t.total, t, 'td')}</tr>` : ''}</tbody></table>`).join('')}</body></html>`;
 }

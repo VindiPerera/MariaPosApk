@@ -67,12 +67,54 @@ export default function RootLayout() {
           <Stack.Screen name="billing/bill/[id]" options={{ title: 'Bill' }} />
           <Stack.Screen name="tables/index" options={{ title: 'Tables' }} />
           <Stack.Screen name="kots/index" options={{ title: 'Kitchen tickets' }} />
+          <Stack.Screen name="sales/index" options={{ title: 'Sales history' }} />
+          <Stack.Screen name="shifts/index" options={{ title: 'Shifts' }} />
+          <Stack.Screen name="shifts/[id]" options={{ title: 'Shift report' }} />
+          <Stack.Screen name="till/index" options={{ title: 'Till' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_process_returns')}>
+          <Stack.Screen name="sales/return/[id]" options={{ title: 'Return items' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_manage_expenses')}>
+          <Stack.Screen name="expenses/index" options={{ title: 'Expenses' }} />
+          <Stack.Screen name="expenses/[id]" options={{ title: 'Expense' }} />
+          <Stack.Screen name="expenses/plans" options={{ title: 'Repeating expenses' }} />
+          <Stack.Screen name="expenses/categories" options={{ title: 'Expense categories' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_manage_bank')}>
+          <Stack.Screen name="bank/index" options={{ title: 'Bank & cash' }} />
+          <Stack.Screen name="bank/[id]" options={{ title: 'Account' }} />
+          <Stack.Screen name="bank/account/[id]" options={{ title: 'Account' }} />
+          <Stack.Screen name="bank/entry/[id]" options={{ title: 'Entry' }} />
+          <Stack.Screen name="bank/move" options={{ title: 'Move money' }} />
+          <Stack.Screen name="bank/cheques/index" options={{ title: 'Cheques' }} />
+          <Stack.Screen name="bank/cheques/[id]" options={{ title: 'Cheque' }} />
+          <Stack.Screen name="bank/cheques/edit" options={{ title: 'Cheque details' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_view_reports')}>
+          <Stack.Screen name="reports/index" options={{ title: 'Reports' }} />
+          <Stack.Screen name="reports/[key]" options={{ title: 'Report' }} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && can(user, 'can_manage_users')}>
           <Stack.Screen name="users/index" options={{ title: 'Users' }} />
           <Stack.Screen name="users/[id]" options={{ title: 'User' }} />
         </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_manage_customers')}>
+          <Stack.Screen name="customers/index" options={{ title: 'Customers' }} />
+          <Stack.Screen name="customers/[id]" options={{ title: 'Customer' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && can(user, 'can_access_credit')}>
+          <Stack.Screen name="credit/index" options={{ title: 'Credit' }} />
+          <Stack.Screen name="credit/[id]" options={{ title: 'Credit' }} />
+        </Stack.Protected>
         <Stack.Protected guard={signedIn && can(user, 'can_manage_inventory')}>
+          <Stack.Screen name="suppliers/index" options={{ title: 'Suppliers' }} />
+          <Stack.Screen name="suppliers/[id]" options={{ title: 'Supplier' }} />
+          <Stack.Screen name="suppliers/edit/[id]" options={{ title: 'Supplier' }} />
+          <Stack.Screen name="receiving/index" options={{ title: 'Stock receiving' }} />
+          <Stack.Screen name="receiving/new" options={{ title: 'Receive stock' }} />
+          <Stack.Screen name="receiving/[id]" options={{ title: 'Delivery' }} />
+          <Stack.Screen name="inventory/suppliers/[id]" options={{ title: 'Product suppliers' }} />
           <Stack.Screen name="inventory/index" options={{ title: 'Inventory' }} />
           <Stack.Screen name="inventory/[id]" options={{ title: 'Product' }} />
           <Stack.Screen name="inventory/stock/[id]" options={{ title: 'Adjust stock' }} />
@@ -88,6 +130,8 @@ export default function RootLayout() {
           <Stack.Screen name="settings/system" options={{ title: 'System' }} />
           <Stack.Screen name="settings/bill" options={{ title: 'Bill' }} />
           <Stack.Screen name="settings/restaurant" options={{ title: 'Restaurant' }} />
+          <Stack.Screen name="settings/loyalty" options={{ title: 'Points and promo codes' }} />
+          <Stack.Screen name="settings/bank" options={{ title: 'Card and transfer sales' }} />
           <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
           <Stack.Screen name="settings/license" options={{ title: 'License' }} />
           <Stack.Screen name="settings/audit" options={{ title: 'Audit log' }} />

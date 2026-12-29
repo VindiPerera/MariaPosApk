@@ -35,9 +35,9 @@ npm run lint
 1. Foundation: database, license, users, settings (done)
 2. Inventory, variants, stock adjustments, wastage, CSV import (done)
 3. Billing, dine in / takeaway / delivery, tables, kitchen tickets (KOT), charges, receipts (done; not yet tried on a phone or printer)
-4. Shifts, till, sales and KOT history, returns, full bill revert
-5. Customers, credit, suppliers, stock receiving
-6. Expenses, bank and cash, cheques, reports
+4. Shifts, till, sales and KOT history, returns, full bill revert (done; not yet tried on a phone)
+5. Customers, credit payments, suppliers, stock receiving (GRN), supplier payments, loyalty points, promo codes (done; not yet tried on a phone)
+6. Expenses (also repeating), bank and cash, cheques, 10 reports with print/PDF/CSV (done; not yet tried on a phone)
 7. Cloud sync, SMS, barcode labels, waiter phones
 8. Release
 

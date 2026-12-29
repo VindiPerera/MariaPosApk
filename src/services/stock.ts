@@ -4,13 +4,16 @@ import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import { formatQuantity, round6 } from './numbers';
 import { can, type Actor } from './permissions';
-import { utcNow } from './time';
+import { localNow, utcNow } from './time';
 
 /** Sorts before every real delivery, so opening stock is sold first. */
 export const OPENING_STOCK_TIME = '1970-01-01 00:00:00';
 
 /** [stock batch id, quantity taken from it] */
 export type Allocation = [batchId: number, quantity: number];
+
+/** Facts about a delivery that its stock batch keeps. */
+export interface BatchDetails { receiptId: number; receivedAt: string; lot: string | null; expiry: string | null }
 
 export interface StockChange {
   productId: number;
@@ -21,6 +24,8 @@ export interface StockChange {
   userId: number;
   /** Puts stock back into the batches it came from instead of making a new batch. */
   restore?: Allocation[];
+  /** Set when the stock comes from a supplier's delivery. */
+  batch?: BatchDetails;
 }
 
 /**
@@ -60,7 +65,7 @@ export async function changeStock(tx: SqlDriver, change: StockChange) {
       );
     }
   } else {
-    await addBatch(tx, productId, quantity, product.cost, product.price, now);
+    await addBatch(tx, productId, quantity, product.cost, product.price, change.batch?.receivedAt ?? localNow(), change.batch);
   }
   return { unitCost: product.cost, allocations: [] as Allocation[] };
 }
@@ -92,13 +97,15 @@ async function takeFromBatches(tx: SqlDriver, productId: number, quantity: numbe
 }
 
 export async function addBatch(
-  tx: SqlDriver, productId: number, quantity: number, cost: number, price: number, receivedAt: string,
+  tx: SqlDriver, productId: number, quantity: number, cost: number, price: number, receivedAt: string, details?: BatchDetails,
 ) {
   const now = utcNow();
   await tx.run(
     `INSERT INTO stock_batches (product_id, quantity_received, quantity_remaining, unit_cost, unit_price,
-       received_at, created_at, updated_at, deleted, uuid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-    [productId, quantity, quantity, cost, price, receivedAt, now, now, randomUUID()],
+       received_at, created_at, updated_at, deleted, uuid, stock_receipt_id, lot_number, expire_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+    [productId, quantity, quantity, cost, price, receivedAt, now, now, randomUUID(),
+      details?.receiptId ?? null, details?.lot ?? null, details?.expiry ?? null],
   );
 }
 

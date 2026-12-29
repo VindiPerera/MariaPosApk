@@ -1,3 +1,4 @@
+import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { paperWidth } from '@/services/receipt';
@@ -13,4 +14,17 @@ export async function shareHtml(html: string, settings: Settings, lines: number)
     html, width: Math.round(paperWidth(settings) * points), height: Math.round((140 + lines * 10) * points),
   });
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share bill' });
+}
+
+/** Shares an A4 page as a PDF. */
+export async function shareA4(html: string) {
+  const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842 });
+  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share report' });
+}
+
+export async function shareCsv(name: string, csv: string) {
+  const file = new File(Paths.cache, `${name.replace(/[^a-z0-9-]+/gi, '-')}.csv`);
+  file.create({ overwrite: true });
+  file.write(csv);
+  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Share report' });
 }

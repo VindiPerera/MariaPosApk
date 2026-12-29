@@ -1,0 +1,84 @@
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { getCredit, getCustomer, takeCreditPayment } from '@/services/customers';
+import { formatMoney } from '@/services/money';
+import { parseNumber } from '@/services/numbers';
+import { creditHtml } from '@/services/receipt';
+import { SETTLE_METHODS, type SettleMethod } from '@/services/settlement';
+import { useReady, useUser } from '@/stores/app';
+import { AmountRow } from '@/ui/AmountRow';
+import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
+import { printHtml, shareHtml } from '@/ui/print';
+import { ShiftGate } from '@/ui/ShiftGate';
+import { useLoad } from '@/ui/useLoad';
+
+export default function CustomerCreditScreen() {
+  return <ShiftGate><Credit /></ShiftGate>;
+}
+
+function Credit() {
+  const id = Number(useLocalSearchParams<{ id: string }>().id);
+  const { db, settings } = useReady();
+  const user = useUser();
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState<SettleMethod>('cash');
+  const [notes, setNotes] = useState('');
+  const [bill, setBill] = useState('');
+  const load = useCallback(async () => {
+    const [customer, credit] = await Promise.all([getCustomer(db, id), getCredit(db, id)]);
+    if (!customer) throw new Error('This customer no longer exists.');
+    return { customer, credit };
+  }, [db, id]);
+  const { data, error: loadError, reload } = useLoad(load);
+  const { busy, error, run } = useAction();
+  const printing = useAction();
+  if (!data) return <Screen><Message text={loadError} /></Screen>;
+
+  const { customer, credit } = data;
+  const money = (value: number) => formatMoney(value, settings);
+  const owed = credit.bills.find((b) => String(b.id) === bill)?.remaining ?? credit.owed;
+  const save = () => run(async () => {
+    await takeCreditPayment(db, user, id, { amount: parseNumber(amount, 'Amount', 999_999_999), method, notes, billId: Number(bill) || undefined });
+    setAmount('');
+    setNotes('');
+    setBill('');
+    reload();
+  });
+  const html = () => creditHtml(customer, credit, settings);
+
+  return (
+    <Screen>
+      <Stack.Screen options={{ title: customer.name }} />
+      <Card><AmountRow label="Still owes" amount={credit.owed} strong /></Card>
+      {credit.bills.length ? (
+        <Card title="Take a payment">
+          <Choice
+            label="For" value={bill} onChange={setBill}
+            options={[{ value: '', label: 'All bills, oldest first' }, ...credit.bills.map((b) => ({ value: String(b.id), label: b.invoice_number }))]}
+          />
+          <Field label="Amount" hint={`Up to ${money(owed)}`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+          <Choice label="Paid by" value={method} options={SETTLE_METHODS} onChange={setMethod} />
+          <Field label="Note (optional)" value={notes} onChangeText={setNotes} />
+          <Message text={error} />
+          <Button title="Save payment" onPress={save} busy={busy} />
+        </Card>
+      ) : null}
+      {credit.bills.map((b) => (
+        <Row
+          key={b.id} icon="receipt-outline" title={`${b.invoice_number}  •  ${money(b.remaining)} left`} onPress={() => router.push(`/billing/bill/${b.sale_id}?copy=1`)}
+          subtitle={`${b.created_at.slice(0, 10)}  •  Bill ${money(b.total_amount)}  •  Paid ${money(b.paid_amount)}`}
+        />
+      ))}
+      {credit.payments.length ? (
+        <Card title="Payments">
+          {credit.payments.map((p) => (
+            <Body key={p.id}>{money(p.amount)}  •  {SETTLE_METHODS.find((m) => m.value === p.payment_method)?.label ?? p.payment_method}  •  {p.invoice_number}{'\n'}{[p.payment_date, p.cashier, p.notes].filter(Boolean).join('  •  ')}</Body>
+          ))}
+        </Card>
+      ) : null}
+      <Message text={printing.error} />
+      <Button title="Print statement" variant="secondary" busy={printing.busy} onPress={() => printing.run(async () => { await printHtml(html()); })} />
+      <Button title="Share statement" variant="secondary" disabled={printing.busy} onPress={() => printing.run(() => shareHtml(html(), settings, credit.bills.length + Math.min(credit.payments.length, 10)))} />
+    </Screen>
+  );
+}

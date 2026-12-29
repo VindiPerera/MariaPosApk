@@ -4,7 +4,7 @@ import { migrate } from '@/db/migrations';
 import type { SqlDriver } from '@/db/types';
 
 /** The app's real SQL on Node's built-in SQLite, in memory. */
-export async function createTestDb(): Promise<Database> {
+export async function createTestDb({ empty = false } = {}): Promise<Database> {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   const driver: SqlDriver = {
@@ -19,6 +19,6 @@ export async function createTestDb(): Promise<Database> {
       sqlite.prepare(sql).all(...params) as T[],
   };
   const db = new Database(driver);
-  await migrate(db);
+  if (!empty) await migrate(db);
   return db;
 }

@@ -17,6 +17,8 @@ export function Totals({ totals, chargeLabel }: { totals: Amounts; chargeLabel: 
       {line('Subtotal', totals.subtotal)}
       {totals.tax > 0 ? line('Tax', totals.tax) : null}
       {totals.billDiscount > 0 ? line('Bill discount', -totals.billDiscount) : null}
+      {totals.promo > 0 ? line('Promo code', -totals.promo) : null}
+      {totals.points > 0 ? line('Points', -totals.points) : null}
       {totals.charge > 0 ? line(chargeLabel, totals.charge) : null}
       {line('Total', totals.total, true)}
     </View>

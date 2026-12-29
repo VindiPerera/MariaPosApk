@@ -145,6 +145,9 @@ export default function ProductScreen() {
           subtitle="Unsaved changes on this page are kept"
         />
       )) : null}
+      {id && !form.variants ? (
+        <Row icon="business-outline" title="Suppliers of this product" subtitle="Unsaved changes on this page are kept" onPress={() => router.push(`/inventory/suppliers/${id}`)} />
+      ) : null}
       <Card title="Discount and tax">
         <Choice label="Discount" value={form.discountType} options={DISCOUNTS} onChange={(discountType) => change({ discountType })} />
         {form.discountType === 'none' ? null : <Field label="Discount value" keyboardType="decimal-pad" {...text('discount')} />}

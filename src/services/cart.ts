@@ -190,24 +190,36 @@ export interface Totals {
   subtotal: number;
   tax: number;
   billDiscount: number;
+  promo: number;
+  /** Money taken off for loyalty points. */
+  points: number;
   charge: number;
-  /** Item and bill discounts together. */
+  /** Every discount together. */
   discount: number;
   total: number;
 }
 
 /** Discounts and charges are worked out on the subtotal with tax, as on the desktop. */
-export function getTotals(lines: CartLine[], settings: Pick<Settings, 'currency_decimals'>, billDiscount?: Amount | null, charge?: Amount | null): Totals {
+export function getTotals(
+  lines: CartLine[], settings: Pick<Settings, 'currency_decimals'>, billDiscount?: Amount | null, charge?: Amount | null,
+  extra: { promo?: Amount | null; points?: number } = {},
+): Totals {
   const subtotal = round(lines.reduce((sum, l) => sum + lineSubtotal(l), 0), 4);
   const tax = round(lines.reduce((sum, l) => sum + lineTax(l), 0), 2);
   const base = subtotal + tax;
   const amountOf = (a: Amount | null | undefined) => (a ? round(a.type === 'pct' ? (base * a.value) / 100 : a.value, 4) : 0);
-  const off = Math.min(amountOf(billDiscount), round(base, 4));
-  const extra = lines.length ? amountOf(charge) : 0;
+  // Together the discounts never go below zero
+  let left = round(base, 4);
+  const take = (amount: number) => { const part = Math.min(amount, left); left = round(left - part, 4); return part; };
+  const manual = take(amountOf(billDiscount));
+  const promo = take(amountOf(extra.promo));
+  const points = take(extra.points ?? 0);
+  const off = round(manual + promo + points, 4);
+  const added = lines.length ? amountOf(charge) : 0;
   return {
-    subtotal, tax, billDiscount: off, charge: extra,
+    subtotal, tax, billDiscount: manual, promo, points, charge: added,
     discount: round(lines.reduce((sum, l) => sum + l.discount_amount * l.quantity, 0) + off, 4),
     // Rounded to what is shown, so the exact amount on screen always pays the bill
-    total: round(Math.max(base - off + extra, 0), Math.max(Number(settings.currency_decimals) || 0, 2)),
+    total: round(Math.max(base - off + added, 0), Math.max(Number(settings.currency_decimals) || 0, 2)),
   };
 }

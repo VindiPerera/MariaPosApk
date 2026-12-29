@@ -1,21 +1,19 @@
 import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { CHARGE_LABELS, chargeFor, getTotals } from '@/services/cart';
-import { searchCustomers } from '@/services/customers';
+import { CHARGE_LABELS, chargeFor, getTotals, type Amount } from '@/services/cart';
+import { getCustomerId, searchCustomers } from '@/services/customers';
+import { findPromo, getPoints, pointsValue } from '@/services/loyalty';
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { checkout, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
+import { dayFromToday } from '@/ui/dates';
 import { Totals } from '@/ui/Totals';
 import { useLoad } from '@/ui/useLoad';
 
 const METHODS = (Object.keys(PAYMENT_LABELS) as PaymentMethod[]).map((value) => ({ value, label: PAYMENT_LABELS[value] }));
-const today = () => {
-  const d = new Date();
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-};
 /** While someone is still typing, a half-written number counts as 0. */
 const soFar = (text: string) => { try { return parseNumber(text, ''); } catch { return 0; } };
 
@@ -27,16 +25,28 @@ export default function PayScreen() {
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [received, setReceived] = useState('');
   const [reference, setReference] = useState('');
-  const [cheque, setCheque] = useState({ number: '', bank: '', date: today() });
+  const [cheque, setCheque] = useState({ number: '', bank: '', date: dayFromToday() });
   const [split, setSplit] = useState<Record<SplitMethod, string>>({ cash: '', card: '', bank_transfer: '', cheque: '' });
+  const [code, setCode] = useState('');
+  const [promo, setPromo] = useState<(Amount & { code: string }) | null>(null);
+  const promoAction = useAction();
+  const [points, setPoints] = useState('');
   const { customer } = cart;
   const typed = customer.phone || customer.name;
   const load = useCallback(async () => (typed.trim().length < 2 ? [] : searchCustomers(db, typed, 5)), [db, typed]);
   const { data: found } = useLoad(load);
+  const loyalty = settings.loyalty_enabled === '1';
+  const loadPoints = useCallback(async () => {
+    const id = loyalty && customer.name.trim() ? await getCustomerId(db, customer.name, customer.phone) : null;
+    return id ? getPoints(db, id) : 0;
+  }, [db, loyalty, customer.name, customer.phone]);
+  const balance = useLoad(loadPoints).data ?? 0;
+  // Points belong to one customer, so choosing someone else puts them aside
+  const usedPoints = balance > 0 ? Math.min(soFar(points), balance) : 0;
 
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
   const charge = cart.waiveCharge ? null : chargeFor(settings, orderType);
-  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge);
+  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge, { promo, points: pointsValue(usedPoints, settings) });
   const paid = method === 'split_payment' ? SPLIT_METHODS.reduce((sum, m) => sum + soFar(split[m]), 0) : soFar(received);
   const difference = paid - totals.total;
 
@@ -52,7 +62,9 @@ export default function PayScreen() {
     }
   };
   const save = () => run(async () => {
-    const saleId = await checkout(db, user, settings, { ...cart, orderType, payment: payment() });
+    const saleId = await checkout(db, user, settings, {
+      ...cart, orderType, promoCode: promo?.code, points: balance > 0 ? parseNumber(points, 'Points') : 0, payment: payment(),
+    });
     cart.reset();
     router.dismissTo('/billing');
     router.push(`/billing/bill/${saleId}`);
@@ -88,6 +100,29 @@ export default function PayScreen() {
         {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
           <Row key={c.id} icon="person-outline" title={c.name} subtitle={c.phone ?? ''} onPress={() => cart.set({ customer: { name: c.name, phone: c.phone ?? '' } })} />
         ))}
+        {balance > 0 ? (
+          <Field
+            label="Use points" value={points} onChangeText={setPoints} keyboardType="decimal-pad"
+            hint={`Has ${balance} points, worth ${formatMoney(pointsValue(balance, settings), settings)}`}
+          />
+        ) : null}
+      </Card>
+      <Card title="Promo code (optional)">
+        {promo ? (
+          <>
+            <Body>{promo.code}: {promo.type === 'pct' ? `${promo.value}%` : formatMoney(promo.value, settings)} off</Body>
+            <Button title="Remove code" variant="secondary" onPress={() => { setPromo(null); setCode(''); }} />
+          </>
+        ) : (
+          <>
+            <Field label="Code" value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} />
+            <Message text={promoAction.error} />
+            <Button
+              title="Use code" variant="secondary" busy={promoAction.busy} disabled={!code.trim()}
+              onPress={() => promoAction.run(async () => { setPromo({ ...(await findPromo(db, code)), code: code.trim().toUpperCase() }); })}
+            />
+          </>
+        )}
       </Card>
       <Message text={error} />
       <Button title="Finish sale" onPress={save} busy={busy} />

@@ -53,13 +53,13 @@ export function listProducts(
   );
 }
 
-export interface StockItem { id: number; name: string; barcode: string | null; stock: number; product_type: string; unit: string | null }
+export interface StockItem { id: number; name: string; barcode: string | null; stock: number; product_type: string; unit: string | null; cost: number; price: number }
 
 /** Products and variants whose stock is counted, for wastage and similar pickers. */
 export function searchStockItems(db: Database, search: string, limit = 20): Promise<StockItem[]> {
   const like = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
   return db.all<StockItem>(
-    `SELECT id, name, barcode, COALESCE(stock_quantity, 0) AS stock, product_type, unit FROM products
+    `SELECT id, name, barcode, COALESCE(stock_quantity, 0) AS stock, product_type, unit, COALESCE(cost, 0) AS cost, price FROM products
      WHERE is_active = 1 AND deleted = 0 AND is_unlimited = 0 AND COALESCE(has_variants, 0) = 0
        AND (name LIKE ?1 ESCAPE '\\' OR barcode LIKE ?1 ESCAPE '\\')
      ORDER BY name COLLATE NOCASE LIMIT ?2`,
@@ -254,11 +254,15 @@ async function updateItem(tx: SqlDriver, actor: Actor, id: number, columns: Colu
       [id, old.cost, columns.cost, utcNow(), actor.id],
     );
   }
-  // Stock on hand takes the new price and cost too, so a sale uses them straight away
-  await tx.run(
-    `UPDATE stock_batches SET unit_price = ?, unit_cost = ?, updated_at = ?
-     WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0`, [columns.price, columns.cost, utcNow(), id],
-  );
+  // Stock on hand takes a new price or cost too, so a sale uses it straight away. When neither
+  // changed, each delivery keeps its own.
+  for (const [column, before, after] of [['unit_price', old?.price, columns.price], ['unit_cost', old?.cost, columns.cost]] as const) {
+    if (before === after) continue;
+    await tx.run(
+      `UPDATE stock_batches SET ${column} = ?, updated_at = ? WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0`,
+      [after, utcNow(), id],
+    );
+  }
   return id;
 }
 

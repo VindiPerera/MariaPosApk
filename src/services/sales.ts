@@ -2,8 +2,10 @@ import { randomUUID } from 'expo-crypto';
 import type { Database } from '@/db/database';
 import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
+import { postSale } from './bank';
 import { chargeFor, getTotals, lineSubtotal, lineTax, type Amount, type CartLine, type OrderType } from './cart';
 import { findOrAddCustomer, WALK_IN } from './customers';
+import { applyPoints, findPromo, pointsValue, usePromo } from './loyalty';
 import { round6 } from './numbers';
 import { can, type Actor } from './permissions';
 import type { Settings } from './settings';
@@ -37,6 +39,9 @@ export interface CheckoutInput {
   billDiscount: Amount | null;
   waiveCharge: boolean;
   customer: { name: string; phone: string };
+  promoCode?: string;
+  /** Loyalty points the customer uses on this bill. */
+  points?: number;
   payment: Payment;
 }
 
@@ -53,7 +58,14 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
   if (!mayDiscount && (input.billDiscount?.value || input.waiveCharge)) throw new Error('You are not allowed to change the bill total.');
   if (input.billDiscount && !(input.billDiscount.value >= 0)) throw new Error('Enter a valid discount.');
   const charge = input.waiveCharge ? null : chargeFor(settings, orderType);
-  const totals = getTotals(lines, settings, input.billDiscount, charge);
+  const promo = input.promoCode?.trim() ? await findPromo(db, input.promoCode) : null;
+  const points = input.points ?? 0;
+  if (!(points >= 0)) throw new Error('Enter valid points.');
+  if (points > 0 && settings.loyalty_enabled !== '1') throw new Error('Loyalty points are turned off.');
+  if (points > 0 && !input.customer.name.trim()) throw new Error('Choose the customer to use points.');
+  const pointsOff = pointsValue(points, settings);
+  const totals = getTotals(lines, settings, input.billDiscount, charge, { promo, points: pointsOff });
+  if (pointsOff > totals.points + 0.005) throw new Error('These points are worth more than the bill. Use fewer points.');
   const paid = settlePayment(payment, totals.total);
   const name = input.customer.name.trim();
   const phone = input.customer.phone.trim();
@@ -63,6 +75,7 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
     const shift = await requireShift(tx, actor.id);
     const customerId = name ? await findOrAddCustomer(tx, name, phone) : null;
     const invoice = await nextInvoiceNumber(tx, settings.invoice_prefix);
+    const saleUuid = randomUUID();
     const { lastInsertRowId: saleId } = await tx.run(
       `INSERT INTO sales (invoice_number, user_id, shift_id, total_amount, tax_amount, discount_amount, payment_method,
          payment_received, balance, payment_notes, customer_name, customer_phone, customer_id, table_id, table_number,
@@ -71,7 +84,7 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
       [invoice, actor.id, shift.id, totals.total, totals.tax, totals.discount, payment.method, paid.received, paid.balance, paid.notes,
         name || WALK_IN, phone, customerId, table?.id ?? null, table?.number ?? null,
         ...(['service', 'delivery', 'takeaway'] as const).map((kind) => (charge?.kind === kind ? totals.charge : 0)),
-        orderType === 'delivery' ? 1 : 0, orderType === 'dine_in' ? null : input.orderNumber, randomUUID(), utcNow()],
+        orderType === 'delivery' ? 1 : 0, orderType === 'dine_in' ? null : input.orderNumber, saleUuid, utcNow()],
     );
 
     for (const line of lines) await saveLine(tx, actor, saleId, invoice, line);
@@ -80,6 +93,7 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
         saleId, method, amount, randomUUID(), utcNow(),
       ]);
     }
+    await postSale(tx, paid.parts, { invoice, uuid: saleUuid, userId: actor.id });
     if (payment.method === 'credit') {
       await tx.run(
         `INSERT INTO credit_bills (sale_id, customer_id, customer_name, customer_phone, total_amount, paid_amount,
@@ -87,12 +101,16 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
         [saleId, customerId, name, phone, totals.total, totals.total, randomUUID(), utcNow()],
       );
     }
+    if (promo) await usePromo(tx, promo.id);
+    if (customerId) {
+      await applyPoints(tx, settings, { id: saleId, invoice, customerId, total: totals.total, isCredit: payment.method === 'credit' }, points);
+    }
     if (table) {
       const order = await tx.get<{ id: number }>("SELECT id FROM table_orders WHERE table_id = ? AND status = 'open'", [table.id]);
       if (!order) throw new Error('This table was already billed.');
       await closeOrder(tx, order.id, 'billed', saleId);
     }
-    await logAction(tx, actor, 'SALE', { type: 'sale', id: invoice, details: `Total ${totals.total}, ${payment.method}, ${name || WALK_IN}` });
+    await logAction(tx, actor, 'SALE', { type: 'sale', id: invoice, details: `Total ${totals.total}, ${payment.method}, ${name || WALK_IN}${promo ? `, promo ${input.promoCode!.trim().toUpperCase()}` : ''}` });
     return saleId;
   });
 }
@@ -251,4 +269,44 @@ export async function getProvisionalBill(
     })),
     charges: charge && totals.charge > 0 ? [{ label: charge.kind, amount: totals.charge }] : [],
   };
+}
+
+export interface SaleRow {
+  id: number;
+  invoice_number: string;
+  sale_date: string;
+  cashier: string;
+  customer_name: string | null;
+  table_number: number | null;
+  payment_method: PaymentMethod;
+  total_amount: number;
+  refunded: number;
+}
+/** Dates as YYYY-MM-DD, both included. */
+export interface SalesFilter { from: string; to: string; search: string }
+
+/**
+ * Bills and their totals for a period. People who may not see reports get only their own bills,
+ * but can open anyone's by its exact number, because a customer may return goods to any cashier.
+ */
+export async function listSales(db: Database, actor: Actor, filter: SalesFilter, limit = 50) {
+  const search = filter.search.trim();
+  const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+  const own = can(actor, 'can_view_reports') ? null : actor.id;
+  const where = `s.deleted = 0 AND (s.invoice_number = ?4 COLLATE NOCASE OR (
+      (?1 IS NULL OR s.user_id = ?1) AND s.sale_date >= ?2 AND s.sale_date < date(?3, '+1 day')
+      AND (s.invoice_number LIKE ?5 ESCAPE '\\' OR s.customer_name LIKE ?5 ESCAPE '\\' OR s.customer_phone LIKE ?5 ESCAPE '\\')))`;
+  const params = [own, filter.from, filter.to, search, like];
+  const refunded = '(SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE original_sale_id = s.id AND deleted = 0)';
+  const [rows, totals] = await Promise.all([
+    db.all<SaleRow>(
+      `SELECT s.id, s.invoice_number, s.sale_date, COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier, s.customer_name,
+         s.table_number, s.payment_method, s.total_amount, ${refunded} AS refunded
+       FROM sales s LEFT JOIN users u ON u.id = s.user_id WHERE ${where} ORDER BY s.sale_date DESC, s.id DESC LIMIT ?6`, [...params, limit],
+    ),
+    db.get<{ count: number; total: number; refunded: number }>(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(s.total_amount), 0) AS total, COALESCE(SUM(${refunded}), 0) AS refunded FROM sales s WHERE ${where}`, params,
+    ),
+  ]);
+  return { rows, totals: totals! };
 }
