@@ -1,0 +1,96 @@
+import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { CHARGE_LABELS, chargeFor, getTotals } from '@/services/cart';
+import { searchCustomers } from '@/services/customers';
+import { formatMoney } from '@/services/money';
+import { parseNumber } from '@/services/numbers';
+import { checkout, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
+import { useReady, useUser } from '@/stores/app';
+import { useCart } from '@/stores/cart';
+import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
+import { Totals } from '@/ui/Totals';
+import { useLoad } from '@/ui/useLoad';
+
+const METHODS = (Object.keys(PAYMENT_LABELS) as PaymentMethod[]).map((value) => ({ value, label: PAYMENT_LABELS[value] }));
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+/** While someone is still typing, a half-written number counts as 0. */
+const soFar = (text: string) => { try { return parseNumber(text, ''); } catch { return 0; } };
+
+export default function PayScreen() {
+  const { db, settings } = useReady();
+  const user = useUser();
+  const cart = useCart();
+  const { busy, error, run } = useAction();
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [received, setReceived] = useState('');
+  const [reference, setReference] = useState('');
+  const [cheque, setCheque] = useState({ number: '', bank: '', date: today() });
+  const [split, setSplit] = useState<Record<SplitMethod, string>>({ cash: '', card: '', bank_transfer: '', cheque: '' });
+  const { customer } = cart;
+  const typed = customer.phone || customer.name;
+  const load = useCallback(async () => (typed.trim().length < 2 ? [] : searchCustomers(db, typed, 5)), [db, typed]);
+  const { data: found } = useLoad(load);
+
+  const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
+  const charge = cart.waiveCharge ? null : chargeFor(settings, orderType);
+  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge);
+  const paid = method === 'split_payment' ? SPLIT_METHODS.reduce((sum, m) => sum + soFar(split[m]), 0) : soFar(received);
+  const difference = paid - totals.total;
+
+  const payment = (): Payment => {
+    switch (method) {
+      case 'cash': return { method, received: received.trim() ? parseNumber(received, 'Cash received', 99_999_999) : totals.total };
+      case 'bank_transfer': return { method, reference };
+      case 'cheque': return { method, ...cheque };
+      case 'split_payment': return {
+        method, amounts: Object.fromEntries(SPLIT_METHODS.map((m) => [m, parseNumber(split[m], PAYMENT_LABELS[m], 99_999_999)])),
+      };
+      default: return { method };
+    }
+  };
+  const save = () => run(async () => {
+    const saleId = await checkout(db, user, settings, { ...cart, orderType, payment: payment() });
+    cart.reset();
+    router.dismissTo('/billing');
+    router.push(`/billing/bill/${saleId}`);
+  });
+
+  if (!cart.lines.length && !busy) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;
+  return (
+    <Screen>
+      <Card><Totals totals={totals} chargeLabel={charge ? CHARGE_LABELS[charge.kind] : ''} /></Card>
+      <Card title="Payment">
+        <Choice label="Method" value={method} options={METHODS} onChange={setMethod} />
+        {method === 'cash' ? (
+          <Field label="Cash received" hint="Leave empty for the exact amount" value={received} onChangeText={setReceived} keyboardType="decimal-pad" />
+        ) : null}
+        {method === 'bank_transfer' ? <Field label="Transfer reference" value={reference} onChangeText={setReference} /> : null}
+        {method === 'cheque' ? (
+          <>
+            <Field label="Cheque number" value={cheque.number} onChangeText={(number) => setCheque({ ...cheque, number })} />
+            <Field label="Bank" value={cheque.bank} onChangeText={(bank) => setCheque({ ...cheque, bank })} />
+            <Field label="Cheque date" value={cheque.date} onChangeText={(date) => setCheque({ ...cheque, date })} />
+          </>
+        ) : null}
+        {method === 'split_payment' ? SPLIT_METHODS.map((m) => (
+          <Field key={m} label={PAYMENT_LABELS[m]} value={split[m]} onChangeText={(text) => setSplit({ ...split, [m]: text })} keyboardType="decimal-pad" />
+        )) : null}
+        {(method === 'cash' && received.trim()) || method === 'split_payment' ? (
+          <Body>{difference >= 0 ? 'Change' : 'Still to pay'}: {formatMoney(Math.abs(difference), settings)}</Body>
+        ) : null}
+      </Card>
+      <Card title={method === 'credit' ? 'Customer (needed for credit)' : 'Customer (optional)'}>
+        <Field label="Phone" value={customer.phone} onChangeText={(phone) => cart.set({ customer: { ...customer, phone } })} keyboardType="phone-pad" />
+        <Field label="Name" value={customer.name} onChangeText={(name) => cart.set({ customer: { ...customer, name } })} />
+        {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
+          <Row key={c.id} icon="person-outline" title={c.name} subtitle={c.phone ?? ''} onPress={() => cart.set({ customer: { name: c.name, phone: c.phone ?? '' } })} />
+        ))}
+      </Card>
+      <Message text={error} />
+      <Button title="Finish sale" onPress={save} busy={busy} />
+    </Screen>
+  );
+}

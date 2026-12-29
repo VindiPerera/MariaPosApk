@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "MariaPoS",
+    "slug": "maria-pos-apk",
+    "version": "0.1.0",
+    "scheme": "mariaposapk",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "lk.jaan.mariapos.app",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 260,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF",
+          "android": {
+            "image": "./assets/splash-icon-android.png",
+            "imageWidth": 288
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "MariaPoS uses the camera to scan barcodes and take product photos.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "microphonePermission": false
+        }
+      ],
+      [
+        "./plugins/withCmakeVersion",
+        "3.31.6"
+      ]
+    ]
+  }
+}

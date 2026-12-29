@@ -1,0 +1,159 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  chargeFor, findByBarcode, getTotals, listSellable, listSellableVariants, type OrderType, type Sellable,
+} from '@/services/cart';
+import { listCategories } from '@/services/categories';
+import { formatMoney } from '@/services/money';
+import { formatQuantity } from '@/services/numbers';
+import { imageUri } from '@/services/productImages';
+import { useReady } from '@/stores/app';
+import { useCart } from '@/stores/cart';
+import { BarcodeScanner } from '@/ui/BarcodeScanner';
+import { Button, Choice, Field, Message, Row, Toggle, useAction } from '@/ui/components';
+import { QuantitySheet } from '@/ui/QuantitySheet';
+import { Sheet } from '@/ui/Sheet';
+import { ShiftGate } from '@/ui/ShiftGate';
+import { colors, space, useAccent } from '@/ui/theme';
+import { useLoad } from '@/ui/useLoad';
+
+const ORDER_TYPES: { value: OrderType; label: string }[] = [
+  { value: 'dine_in', label: 'Dine in' }, { value: 'takeaway', label: 'Takeaway' }, { value: 'delivery', label: 'Delivery' },
+];
+
+export default function BillingScreen() {
+  return <ShiftGate><Billing /></ShiftGate>;
+}
+
+function Billing() {
+  const { db, settings } = useReady();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const cart = useCart();
+  const [search, setSearch] = useState('');
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [variants, setVariants] = useState<{ name: string; items: Sellable[] } | null>(null);
+  const [weighing, setWeighing] = useState<Sellable | null>(null);
+  const { error, run } = useAction();
+  const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
+  const loadCategories = useCallback(() => listCategories(db), [db]);
+  const { data: products, error: loadError } = useLoad(loadProducts);
+  const { data: categories } = useLoad(loadCategories);
+
+  const restaurant = settings.restaurant_mode === '1';
+  const tables = restaurant && settings.table_management_enabled === '1';
+  const columns = Math.max(2, Math.floor(width / 180));
+  const totals = getTotals(
+    cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : chargeFor(settings, restaurant ? cart.orderType : null));
+
+  const pick = async (product: Sellable) => {
+    if (product.has_variants) setVariants({ name: product.name, items: await listSellableVariants(db, product.id) });
+    else if (product.unit !== null) setWeighing(product);
+    else await cart.add(product, 1);
+  };
+  const scan = (code: string) => {
+    setScanning(false);
+    void run(async () => {
+      const product = await findByBarcode(db, code);
+      if (!product) throw new Error(`No product has the barcode ${code}.`);
+      await pick(product);
+    });
+  };
+  const changeType = (orderType: OrderType) => {
+    if (orderType === 'dine_in' && tables) router.push('/tables');
+    else if (cart.table) cart.reset(orderType); // the order stays on its table
+    else cart.set({ orderType, waiveCharge: false });
+  };
+
+  return (
+    <View style={styles.flex}>
+      <FlatList
+        key={columns}
+        data={products ?? []}
+        numColumns={columns}
+        keyExtractor={(item) => String(item.id)}
+        renderItem={({ item }) => <ProductTile item={item} onPress={() => void run(() => pick(item))} />}
+        keyboardShouldPersistTaps="handled"
+        columnWrapperStyle={styles.gap}
+        contentContainerStyle={styles.list}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            {restaurant ? <Choice label="Order" value={cart.orderType} options={ORDER_TYPES} onChange={changeType} /> : null}
+            {cart.table ? <Row icon="restaurant-outline" title={`Table ${cart.table.number}`} subtitle="Tap to change the table" onPress={() => router.push('/tables')} /> : null}
+            <Field label="Search name or barcode" value={search} onChangeText={setSearch} autoCorrect={false} />
+            <Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <Choice
+                label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
+                options={[{ value: '', label: 'All' }, ...(categories ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}
+              />
+            </ScrollView>
+            <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />
+            <Message text={loadError} />
+          </View>
+        }
+        ListEmptyComponent={products ? <Message kind="info" text="No products found." /> : undefined}
+      />
+      <View style={[styles.footer, { paddingBottom: insets.bottom + space.sm }]}>
+        <Message text={error} />
+        <Button
+          title={cart.lines.length ? `${cart.lines.length} item(s)  •  ${formatMoney(totals.total, settings)}  •  View bill` : 'The bill is empty'}
+          disabled={!cart.lines.length} onPress={() => router.push('/billing/cart')}
+        />
+      </View>
+
+      {scanning ? <BarcodeScanner onClose={() => setScanning(false)} onScan={scan} /> : null}
+      {variants ? (
+        <Sheet title={variants.name} onClose={() => setVariants(null)}>
+          {variants.items.map((v) => (
+            <Row
+              key={v.id} title={v.name.replace(`${variants.name} - `, '')} subtitle={`${formatMoney(v.price, settings)}  •  ${stockText(v)}`}
+              onPress={() => { setVariants(null); void run(() => pick(v)); }}
+            />
+          ))}
+          {variants.items.length ? null : <Message kind="info" text="No variants are for sale." />}
+        </Sheet>
+      ) : null}
+      {weighing ? (
+        <QuantitySheet title={weighing.name} unit={weighing.unit} onSave={(quantity) => cart.add(weighing, quantity)} onClose={() => setWeighing(null)} />
+      ) : null}
+    </View>
+  );
+}
+
+const stockText = (p: Sellable) =>
+  p.is_unlimited ? 'Available' : p.stock > 0 ? `${formatQuantity(p.stock)} ${p.unit ?? ''} left` : 'Out of stock';
+
+function ProductTile({ item, onPress }: { item: Sellable; onPress: () => void }) {
+  const { settings } = useReady();
+  const accent = useAccent();
+  const uri = imageUri(item.image_path);
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.tile, pressed && { opacity: 0.6 }]}>
+      {uri ? <Image source={{ uri }} style={styles.image} /> : (
+        <View style={[styles.image, styles.noImage]}><Ionicons name="cube-outline" size={28} color={colors.textMuted} /></View>
+      )}
+      <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
+      <Text style={[styles.price, { color: accent }]}>{item.has_variants ? 'From ' : ''}{formatMoney(item.price, settings)}</Text>
+      <Text style={styles.stock}>{item.has_variants ? 'Choose a variant' : stockText(item)}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  gap: { gap: space.sm },
+  list: { padding: space.md, gap: space.sm },
+  header: { gap: space.md, marginBottom: space.sm },
+  tile: { flex: 1, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: space.sm, gap: 4 },
+  image: { width: '100%', height: 90, borderRadius: 8 },
+  noImage: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
+  name: { fontSize: 15, fontWeight: '600', color: colors.text },
+  price: { fontSize: 15, fontWeight: '700' },
+  stock: { fontSize: 12, color: colors.textMuted },
+  footer: { padding: space.sm, gap: space.sm, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+});

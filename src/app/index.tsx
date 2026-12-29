@@ -1,0 +1,92 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
+import type { SettingKey } from '@/services/settings';
+import { useApp, useReady, useUser } from '@/stores/app';
+import { Body, Button, Card, Screen, type IconName } from '@/ui/components';
+import { colors, space, useAccent } from '@/ui/theme';
+
+interface Tile {
+  title: string;
+  icon: IconName;
+  needs?: PermissionKey | 'admin';
+  restaurant?: boolean;
+  /** Also hidden while this option is off. */
+  option?: SettingKey;
+  /** Without a page yet: shown greyed out until its phase is built. */
+  open?: () => void;
+}
+
+const TILES: Tile[] = [
+  { title: 'Billing', icon: 'cart-outline', open: () => router.push('/billing') },
+  { title: 'Tables', icon: 'restaurant-outline', restaurant: true, option: 'table_management_enabled', open: () => router.push('/tables') },
+  { title: 'Kitchen tickets', icon: 'receipt-outline', restaurant: true, option: 'kot_enabled', open: () => router.push('/kots') },
+  { title: 'Inventory', icon: 'cube-outline', needs: 'can_manage_inventory', open: () => router.push('/inventory') },
+  { title: 'Wastage', icon: 'trash-outline', needs: 'can_manage_inventory', restaurant: true, open: () => router.push('/wastage') },
+  { title: 'Sales history', icon: 'time-outline' },
+  { title: 'Customers', icon: 'people-outline', needs: 'can_manage_customers' },
+  { title: 'Reports', icon: 'bar-chart-outline', needs: 'can_view_reports' },
+  { title: 'Expenses', icon: 'wallet-outline', needs: 'can_manage_expenses' },
+  { title: 'Bank & cash', icon: 'business-outline', needs: 'can_manage_bank' },
+  { title: 'Shifts', icon: 'swap-horizontal-outline' },
+  { title: 'Till', icon: 'cash-outline' },
+  { title: 'Users', icon: 'person-add-outline', needs: 'can_manage_users', open: () => router.push('/users') },
+  { title: 'Settings', icon: 'settings-outline', needs: 'admin', open: () => router.push('/settings') },
+];
+
+export default function HomeScreen() {
+  const user = useUser();
+  const { license, settings } = useReady();
+  const signOut = useApp((s) => s.signOut);
+  const accent = useAccent();
+  const tiles = TILES.filter(({ needs, restaurant, option }) =>
+    (!restaurant || settings.restaurant_mode === '1') && (!option || settings[option] === '1')
+    && (!needs || (needs === 'admin' ? user.role === 'admin' : can(user, needs))));
+
+  const confirmSignOut = () =>
+    Alert.alert('Sign out?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: signOut },
+    ]);
+
+  return (
+    <Screen>
+      <Card title={`Hello, ${user.username}`}>
+        <Body>
+          {ROLE_LABELS[user.role]}
+          {license.kind === 'trial' ? `  •  Free trial: ${license.daysRemaining} day(s) left` : ''}
+        </Body>
+      </Card>
+      <View style={styles.grid}>
+        {tiles.map((tile) => (
+          <Pressable
+            key={tile.title}
+            disabled={!tile.open}
+            onPress={tile.open}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !tile.open }}
+            style={({ pressed }) => [styles.tile, !tile.open && styles.off, pressed && { opacity: 0.6 }]}
+          >
+            <Ionicons name={tile.icon} size={30} color={tile.open ? accent : colors.textMuted} />
+            <Text style={styles.tileText}>{tile.title}</Text>
+            {tile.open ? null : <Text style={styles.soon}>Coming soon</Text>}
+          </Pressable>
+        ))}
+      </View>
+      <Button title="Change my password" variant="secondary" onPress={() => router.push('/password')} />
+      <Button title="Sign out" variant="secondary" onPress={confirmSignOut} />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  tile: {
+    flexGrow: 1, flexBasis: 140, minHeight: 104, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6, padding: space.sm,
+  },
+  off: { backgroundColor: colors.background },
+  tileText: { fontSize: 15, fontWeight: '600', color: colors.text, textAlign: 'center' },
+  soon: { fontSize: 12, color: colors.textMuted },
+});

@@ -1,0 +1,155 @@
+import { randomUUID } from 'expo-crypto';
+import type { Database } from '@/db/database';
+import type { SqlDriver } from '@/db/types';
+import { logAction } from './audit';
+import { formatQuantity, round6 } from './numbers';
+import { can, type Actor } from './permissions';
+import { utcNow } from './time';
+
+/** Sorts before every real delivery, so opening stock is sold first. */
+export const OPENING_STOCK_TIME = '1970-01-01 00:00:00';
+
+/** [stock batch id, quantity taken from it] */
+export type Allocation = [batchId: number, quantity: number];
+
+export interface StockChange {
+  productId: number;
+  /** Positive adds stock, negative removes it. */
+  quantity: number;
+  type: string;
+  reason: string;
+  userId: number;
+  /** Puts stock back into the batches it came from instead of making a new batch. */
+  restore?: Allocation[];
+}
+
+/**
+ * The only place that changes stock. It keeps three things in step: the product's quantity, its
+ * batches (used for cost and expiry) and stock_history, which is what cloud sync sends.
+ */
+export async function changeStock(tx: SqlDriver, change: StockChange) {
+  const { productId, quantity } = change;
+  const product = await tx.get<{ name: string; stock: number; cost: number; price: number; is_unlimited: number }>(
+    `SELECT name, COALESCE(stock_quantity, 0) AS stock, COALESCE(cost, 0) AS cost, price, is_unlimited
+     FROM products WHERE id = ? AND deleted = 0 AND COALESCE(has_variants, 0) = 0`,
+    [productId],
+  );
+  if (!product) throw new Error('This product no longer exists.');
+  if (product.is_unlimited) throw new Error(`${product.name} has unlimited stock, so it is not counted.`);
+  if (!Number.isFinite(quantity) || quantity === 0) throw new Error('Enter a quantity greater than 0.');
+  if (quantity < 0 && round6(product.stock + quantity) < 0) {
+    throw new Error(`Only ${formatQuantity(product.stock)} in stock.`);
+  }
+
+  const now = utcNow();
+  await tx.run(
+    `INSERT INTO stock_history (product_id, quantity_change, change_type, reason, user_id, uuid, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [productId, quantity, change.type, change.reason, change.userId, randomUUID(), now],
+  );
+  await tx.run('UPDATE products SET stock_quantity = ROUND(stock_quantity + ?, 6), updated_at = ? WHERE id = ?', [
+    quantity, now, productId,
+  ]);
+
+  if (quantity < 0) return takeFromBatches(tx, productId, -quantity, product.cost, now);
+  if (change.restore) {
+    for (const [batchId, amount] of change.restore) {
+      await tx.run(
+        'UPDATE stock_batches SET quantity_remaining = ROUND(quantity_remaining + ?, 6), updated_at = ? WHERE id = ?',
+        [amount, now, batchId],
+      );
+    }
+  } else {
+    await addBatch(tx, productId, quantity, product.cost, product.price, now);
+  }
+  return { unitCost: product.cost, allocations: [] as Allocation[] };
+}
+
+/** Takes the soonest-expiring stock first, then the oldest. Returns the average cost of what was taken. */
+async function takeFromBatches(tx: SqlDriver, productId: number, quantity: number, productCost: number, now: string) {
+  const batches = await tx.all<{ id: number; remaining: number; unit_cost: number }>(
+    `SELECT id, quantity_remaining AS remaining, unit_cost FROM stock_batches
+     WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0
+     ORDER BY COALESCE(NULLIF(expire_date, ''), '9999-12-31'), received_at, id`,
+    [productId],
+  );
+  const allocations: Allocation[] = [];
+  let left = quantity;
+  let total = 0;
+  for (const batch of batches) {
+    if (left <= 0) break;
+    const take = Math.min(left, batch.remaining);
+    await tx.run(
+      'UPDATE stock_batches SET quantity_remaining = ROUND(quantity_remaining - ?, 6), updated_at = ? WHERE id = ?',
+      [take, now, batch.id],
+    );
+    allocations.push([batch.id, take]);
+    total += take * (batch.unit_cost || productCost);
+    left = round6(left - take);
+  }
+  total += left * productCost;
+  return { unitCost: round6(total / quantity), allocations };
+}
+
+export async function addBatch(
+  tx: SqlDriver, productId: number, quantity: number, cost: number, price: number, receivedAt: string,
+) {
+  const now = utcNow();
+  await tx.run(
+    `INSERT INTO stock_batches (product_id, quantity_received, quantity_remaining, unit_cost, unit_price,
+       received_at, created_at, updated_at, deleted, uuid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    [productId, quantity, quantity, cost, price, receivedAt, now, now, randomUUID()],
+  );
+}
+
+export const REMOVAL_TYPES = [
+  { value: 'manual_removal', label: 'Recount' },
+  { value: 'wastage', label: 'Wastage' },
+  { value: 'damage', label: 'Damage' },
+  { value: 'theft', label: 'Theft' },
+] as const;
+export type AdjustmentType = 'manual_addition' | (typeof REMOVAL_TYPES)[number]['value'];
+
+export async function adjustStock(
+  db: Database, actor: Actor, productId: number, type: AdjustmentType, quantity: number, reason: string,
+): Promise<void> {
+  requireInventory(actor);
+  if (quantity <= 0) throw new Error('Enter a quantity greater than 0.');
+  if (!reason.trim()) throw new Error('Enter a reason.');
+  const signed = type === 'manual_addition' ? quantity : -quantity;
+  await db.write(async (tx) => {
+    await requireWholeQuantity(tx, productId, quantity);
+    await changeStock(tx, { productId, quantity: signed, type, reason: reason.trim(), userId: actor.id });
+    await logAction(tx, actor, 'STOCK_ADJUST', {
+      type: 'product', id: productId, details: `${signed > 0 ? '+' : ''}${formatQuantity(signed)}: ${reason.trim()}`,
+    });
+  });
+}
+
+/** Only products sold by a unit such as KG can have part quantities. */
+export async function requireWholeQuantity(tx: Pick<SqlDriver, 'get'>, productId: number, quantity: number) {
+  if (Number.isInteger(quantity)) return;
+  const row = await tx.get<{ product_type: string }>('SELECT product_type FROM products WHERE id = ?', [productId]);
+  if (row?.product_type !== 'unit') throw new Error('This product is counted in whole numbers.');
+}
+
+export interface StockHistoryRow {
+  id: number;
+  created_at: string;
+  quantity_change: number;
+  change_type: string;
+  reason: string | null;
+  username: string | null;
+}
+
+export const getStockHistory = (db: Database, productId: number, limit = 50) =>
+  db.all<StockHistoryRow>(
+    `SELECT h.id, h.created_at, h.quantity_change, h.change_type, h.reason, u.username
+     FROM stock_history h LEFT JOIN users u ON u.id = h.user_id
+     WHERE h.product_id = ? AND h.deleted = 0 ORDER BY h.id DESC LIMIT ?`,
+    [productId, limit],
+  );
+
+export function requireInventory(actor: Actor) {
+  if (!can(actor, 'can_manage_inventory')) throw new Error('You do not have permission to manage inventory.');
+}

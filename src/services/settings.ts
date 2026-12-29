@@ -1,0 +1,112 @@
+import type { Database } from '@/db/database';
+import { logAction } from './audit';
+import { isValidInvoicePrefix } from './invoicePrefix';
+import type { Actor } from './permissions';
+import { syncRestaurantTables } from './tables';
+import { utcNow } from './time';
+
+/** Keys and defaults match the desktop's app_settings table. Values are always stored as text. */
+export const SETTING_DEFAULTS = {
+  currency_symbol: '$',
+  currency_code: 'USD',
+  currency_decimals: '2',
+  default_min_stock: '10',
+  variants_enabled: '0',
+  bill_name: '',
+  bill_address: '',
+  bill_phone: '',
+  bill_phone2: '',
+  bill_email: '',
+  bill_tax_reg_number: '',
+  bill_note: 'Thank you for your business!',
+  bill_language: 'en',
+  bill_width: '48',
+  theme_accent: '#c62828',
+  table_management_enabled: '0',
+  restaurant_table_count: '0',
+  kot_enabled: '1',
+  kot_print_separately: '0',
+  service_charge_enabled: '0',
+  service_charge_type: 'pct',
+  service_charge_value: '0',
+  delivery_charge_enabled: '0',
+  delivery_charge_type: 'flat',
+  delivery_charge_value: '0',
+  takeaway_charge_enabled: '0',
+  takeaway_charge_type: 'pct',
+  takeaway_charge_value: '10',
+  // Mobile only
+  restaurant_mode: '0',
+  invoice_prefix: '',
+};
+
+export type Settings = typeof SETTING_DEFAULTS;
+export type SettingKey = keyof Settings;
+
+export async function loadSettings(db: Database): Promise<Settings> {
+  const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM app_settings');
+  const saved = new Map(rows.map((r) => [r.key, r.value]));
+  return Object.fromEntries(
+    Object.entries(SETTING_DEFAULTS).map(([key, fallback]) => [key, saved.get(key) ?? fallback]),
+  ) as Settings;
+}
+
+export async function saveSettings(db: Database, actor: Actor, changes: Partial<Settings>): Promise<void> {
+  if (actor.role !== 'admin') throw new Error('Only an admin can change settings.');
+  const clean = Object.entries(changes).map(([key, value]) => [key, value.trim()] as [SettingKey, string]);
+  clean.forEach(([key, value]) => validate(key, value));
+  for (const charge of ['service', 'delivery', 'takeaway'] as const) {
+    if (changes[`${charge}_charge_type`] === 'pct' && Number(changes[`${charge}_charge_value`]) > 100) {
+      throw new Error(`The ${charge} charge cannot be more than 100%.`);
+    }
+  }
+
+  await db.write(async (tx) => {
+    const put = (key: string, value: string) =>
+      tx.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [key, value]);
+
+    for (const [key, value] of clean) {
+      if (key === 'variants_enabled') {
+        const row = await tx.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [key]);
+        if ((row?.value ?? '0') === value) continue; // unchanged: keep its sync time
+        if (value === '0') {
+          const used = await tx.get<{ n: number }>(
+            'SELECT COUNT(*) AS n FROM products WHERE COALESCE(has_variants, 0) = 1 AND deleted = 0 AND is_active = 1',
+          );
+          if (used?.n) throw new Error(`${used.n} product(s) still use variants. Remove their variants first.`);
+        }
+        await put('variants_enabled_updated_at', utcNow());
+      }
+      if ((key === 'restaurant_mode' || key === 'table_management_enabled') && value === '0') {
+        // Without tables on screen, nobody could bill these orders any more
+        const open = await tx.get<{ n: number }>("SELECT COUNT(*) AS n FROM table_orders WHERE status = 'open'");
+        if (open?.n) throw new Error(`${open.n} table(s) still have an open order. Bill or cancel them before turning this off.`);
+      }
+      await put(key, value);
+      if (key === 'restaurant_table_count') await syncRestaurantTables(tx, Number(value));
+    }
+    await logAction(tx, actor, 'SETTINGS_EDIT', { type: 'settings', details: clean.map(([k]) => k).join(', ') });
+  });
+}
+
+function validate(key: SettingKey, value: string) {
+  const wholeNumber = (min: number, max: number) => /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
+  const onOff = value === '0' || value === '1';
+  const amount = /^\d+(\.\d{1,2})?$/.test(value) && Number(value) <= 999999.99;
+  if (/_charge_value$/.test(key) && !amount) throw new Error('Enter each charge as a number, such as 10 or 150.50.');
+  if (/_charge_type$/.test(key) && value !== 'pct' && value !== 'flat') throw new Error('Choose percent or fixed.');
+  if (/_enabled$|^restaurant_mode$|^kot_print_separately$/.test(key) && !onOff) throw new Error('Choose on or off.');
+  const checks: Partial<Record<SettingKey, [boolean, string]>> = {
+    currency_symbol: [value !== '', 'Enter the currency symbol.'],
+    currency_decimals: [wholeNumber(0, 4), 'Decimal places must be from 0 to 4.'],
+    default_min_stock: [wholeNumber(0, 9999), 'Minimum stock must be from 0 to 9999.'],
+    restaurant_table_count: [wholeNumber(0, 500), 'The number of tables must be from 0 to 500.'],
+    bill_name: [value !== '', 'Enter the business name.'],
+    bill_language: [['en', 'si', 'ta'].includes(value), 'Choose a bill language.'],
+    bill_width: [wholeNumber(16, 128), 'Bill width must be from 16 to 128 characters.'],
+    theme_accent: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
+    invoice_prefix: [isValidInvoicePrefix(value), 'The bill prefix must be 2 to 6 capital letters or numbers.'],
+  };
+  const [ok, message] = checks[key] ?? [true, ''];
+  if (!ok) throw new Error(message);
+}

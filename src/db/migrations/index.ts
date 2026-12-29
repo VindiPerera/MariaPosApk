@@ -1,0 +1,32 @@
+import type { Database } from '../database';
+import type { SqlDriver } from '../types';
+import { BASE_SCHEMA } from './001_base';
+import { RESTAURANT_SCHEMA } from './002_restaurant';
+import { seedDefaults } from './seed';
+
+type Migration = (tx: SqlDriver) => Promise<void>;
+
+/** Position in this list = database version. Only ever add to the end. */
+const MIGRATIONS: Migration[] = [
+  async (tx) => {
+    await tx.exec(BASE_SCHEMA);
+    await seedDefaults(tx);
+  },
+  (tx) => tx.exec(RESTAURANT_SCHEMA),
+];
+
+export const LATEST_VERSION = MIGRATIONS.length;
+
+export async function migrate(db: Database): Promise<void> {
+  const row = await db.get<{ user_version: number }>('PRAGMA user_version');
+  const current = row?.user_version ?? 0;
+  if (current > LATEST_VERSION) {
+    throw new Error('This data was saved by a newer version of the app. Please update the app.');
+  }
+  for (let version = current; version < LATEST_VERSION; version += 1) {
+    await db.write(async (tx) => {
+      await MIGRATIONS[version](tx);
+      await tx.exec(`PRAGMA user_version = ${version + 1}`);
+    });
+  }
+}
