@@ -2,10 +2,11 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { router } from 'expo-router';
 import { renderRouter, screen } from 'expo-router/testing-library';
-import { act } from '@testing-library/react-native';
+import { act, fireEvent } from '@testing-library/react-native';
 import { defaultPermissions, type Actor } from '@/services/permissions';
 import { useApp } from '@/stores/app';
 import RootLayout from '../src/app/_layout';
+import LicenseScreen from '../src/app/license';
 
 jest.mock('@/db/open', () => ({ openDatabase: jest.fn() }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -69,4 +70,21 @@ test('a page a cashier may not see does not open', async () => {
   await begin({ licensed: true, user: user('cashier') });
   await act(async () => router.push('/settings/backup'));
   expect(openPage()).toBe('/');
+});
+
+test('the waiter option is only shown to a restaurant', async () => {
+  const open = async (state: Parameters<typeof show>[0]) => { await show(state); await renderRouter({ _layout: RootLayout, ...pages, license: LicenseScreen }); };
+  await open({ needsSetup: true });
+  expect(screen.queryByText('Use as a waiter phone')).toBeNull();
+  await fireEvent.press(screen.getByText('Restaurant or café'));
+  expect(screen.getByText('Use as a waiter phone')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Shop'));
+  expect(screen.queryByText('Use as a waiter phone')).toBeNull();
+});
+
+test('a shop whose license ended is not asked again', async () => {
+  await show({});
+  await renderRouter({ _layout: RootLayout, ...pages, license: LicenseScreen });
+  expect(screen.queryByText('Type of business')).toBeNull();
+  expect(screen.queryByText('Use as a waiter phone')).toBeNull();
 });

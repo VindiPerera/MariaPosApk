@@ -14,9 +14,15 @@ type Phase =
   | { status: 'error'; message: string }
   | { status: 'ready'; db: Database; settings: Settings; license: LicenseStatus; needsSetup: boolean; waiter: WaiterLink | null };
 
+export type Business = 'shop' | 'restaurant';
+export const BUSINESSES = [{ value: 'shop', label: 'Shop' }, { value: 'restaurant', label: 'Restaurant or café' }] as const;
+
 interface AppStore {
   phase: Phase;
   user: Actor | null;
+  /** Chosen on a new phone, before the shop is set up. */
+  business: Business;
+  setBusiness: (business: Business) => void;
   start: () => Promise<void>;
   /** Re-reads saved settings, license and setup state after something changed. */
   reload: () => Promise<void>;
@@ -34,6 +40,8 @@ const readState = async (db: Database) => {
 export const useApp = create<AppStore>((set, get) => ({
   phase: { status: 'loading' },
   user: null,
+  business: 'shop',
+  setBusiness: (business) => set({ business }),
 
   start: async () => {
     set({ phase: { status: 'loading' } });

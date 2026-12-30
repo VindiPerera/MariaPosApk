@@ -9,7 +9,7 @@ import { listReturnsOfSale, REFUND_METHODS, revertBill, type RefundMethod } from
 import { getBill, PAYMENT_LABELS } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { Body, Button, Card, Choice, Field, Message, Screen, useAction } from '@/ui/components';
-import { printHtml, shareHtml } from '@/ui/print';
+import { printReceipt, shareHtml } from '@/ui/print';
 import { Sheet } from '@/ui/Sheet';
 import { useLoad } from '@/ui/useLoad';
 
@@ -56,11 +56,11 @@ export default function BillScreen() {
           <Body>{r.return_number}  •  {r.date}  •  {r.cashier}</Body>
           {r.items.map((i, n) => <Body key={n}>{formatQuantity(i.quantity)}{i.unit ? ` ${i.unit}` : ''} x {i.product_name}</Body>)}
           <Body>{r.notes}</Body>
-          <Button title="Print return" variant="secondary" disabled={busy} onPress={() => run(async () => { await printHtml(returnHtml(r, settings)); })} />
+          <Button title="Print return" variant="secondary" disabled={busy} onPress={() => run(async () => { await printReceipt(returnHtml(r, settings), settings); })} />
         </Card>
       ))}
       <Message text={error} />
-      <Button title={copy ? 'Print a copy' : 'Print'} onPress={() => run(async () => { await printHtml(html()); })} busy={busy} />
+      <Button title={copy ? 'Print a copy' : 'Print'} onPress={() => run(async () => { await printReceipt(html(), settings); })} busy={busy} />
       <Button title="Share as PDF" variant="secondary" onPress={() => run(() => shareHtml(html(), settings, bill.items.length))} disabled={busy} />
       {copy ? null : <Button title="New bill" variant="secondary" onPress={() => router.back()} disabled={busy} />}
       {copy && can(user, 'can_process_returns') && refunded < bill.total ? (

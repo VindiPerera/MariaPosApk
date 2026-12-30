@@ -5,12 +5,13 @@ import { getCustomerId, searchCustomers } from '@/services/customers';
 import { findPromo, getPoints, pointsValue } from '@/services/loyalty';
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
-import { checkout, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
+import { checkout, getBill, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { syncSoon } from '@/stores/sync';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { dayFromToday } from '@/ui/dates';
+import { finishSale } from '@/ui/print';
 import { Totals } from '@/ui/Totals';
 import { useLoad } from '@/ui/useLoad';
 
@@ -74,6 +75,8 @@ export default function PayScreen() {
     syncSoon();
     router.dismissTo('/billing');
     router.push(`/billing/bill/${saleId}`);
+    const bill = await getBill(db, saleId);
+    if (bill) void finishSale(bill, settings);
   });
 
   if (!cart.lines.length && !busy) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;

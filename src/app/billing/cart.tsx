@@ -12,7 +12,7 @@ import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { Button, Card, Choice, Field, Message, Screen, Toggle, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
-import { printHtml } from '@/ui/print';
+import { printReceipt } from '@/ui/print';
 import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
 import { colors, space } from '@/ui/theme';
@@ -53,7 +53,7 @@ export default function CartScreen() {
     cart.table ? `Cancel the order of table ${cart.table.number}?` : 'Clear this bill?', 'All items will be removed.', 'Remove all',
     () => void run(async () => { await cart.change(() => []); cart.reset(); router.back(); }));
   const provisional = () => run(async () => {
-    await printHtml(billHtml(await getProvisionalBill(db, user, settings, { ...cart, orderType }), settings));
+    await printReceipt(billHtml(await getProvisionalBill(db, user, settings, { ...cart, orderType }), settings), settings);
   });
 
   if (!cart.lines.length) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;

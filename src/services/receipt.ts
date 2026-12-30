@@ -110,6 +110,14 @@ export function billHtml(bill: Bill, settings: Settings, options: { copy?: boole
   ].join(''));
 }
 
+/** Shows whether the paper size is right and every language can be read. */
+export const testHtml = (settings: Settings): string => page(settings, [
+  `<div class="c b big">${escapeHtml(settings.bill_name)}</div><div class="c b">TEST PRINT</div><hr>`,
+  `<table>${row('Paper', `${paperWidth(settings)} mm`)}${row('Left edge', 'Right edge')}</table><hr>`,
+  '<div class="c">English<br>සිංහල<br>தமிழ்</div><hr>',
+  '<div class="c">If both edges are on the paper, the printer is ready.</div>',
+].join(''));
+
 /** Quantities only, no prices. Lines to pack are listed apart from what is served at the table. */
 export function kotHtml(ticket: KotTicket, settings: Settings, options: { copy?: boolean } = {}): string {
   const e = escapeHtml;

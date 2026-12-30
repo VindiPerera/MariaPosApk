@@ -10,7 +10,7 @@ import { useApp, useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
-import { printHtml, shareHtml } from '@/ui/print';
+import { printReceipt, shareHtml } from '@/ui/print';
 import { ShiftGate } from '@/ui/ShiftGate';
 import { useLoad } from '@/ui/useLoad';
 
@@ -95,7 +95,7 @@ function Credit() {
         </>
       ) : null}
       <Message text={printing.error} />
-      <Button title="Print statement" variant="secondary" busy={printing.busy} onPress={() => printing.run(async () => { await printHtml(html()); })} />
+      <Button title="Print statement" variant="secondary" busy={printing.busy} onPress={() => printing.run(async () => { await printReceipt(html(), settings); })} />
       <Button title="Share statement" variant="secondary" disabled={printing.busy} onPress={() => printing.run(() => shareHtml(html(), settings, credit.bills.length + Math.min(credit.payments.length, 10)))} />
     </Screen>
   );

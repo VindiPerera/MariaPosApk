@@ -58,6 +58,8 @@ All writes go through `Database.write()` or `Database.run()`. Inside `write()`, 
 - `src/services/backup.ts` writes one SQLCipher file with the shop's password. A restore builds a new database file and
   then only changes which file is used (`src/db/open.ts`). The phone keeps its own license and gets a new bill prefix,
   because the cloud tells sales apart by bill number.
+- `modules/printer` prints on Bluetooth receipt printers (ESC/POS). The page is made as a PDF and sent as a picture, so
+  every language prints. Use `printReceipt()` for narrow paper and `printHtml()` for A4 and labels.
 - `modules/lan` is our own native code: a small HTTP server and client for waiters' phones on the shop's Wi-Fi.
   `waiterServer.ts` answers the same addresses as the desktop's `local_server.py`.
 - Anything that changes the open order goes through the queue in `src/stores/cart.ts`, so a cashier and a waiter

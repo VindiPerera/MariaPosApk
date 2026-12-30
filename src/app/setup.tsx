@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { setUpShop } from '@/services/users';
-import { useApp, useReady } from '@/stores/app';
+import { BUSINESSES, useApp, useReady } from '@/stores/app';
 import { Button, Card, Choice, Field, Message, Screen, useAction } from '@/ui/components';
 import { Logo } from '@/ui/Logo';
 
@@ -11,7 +11,8 @@ export default function SetupScreen() {
   const [form, setForm] = useState({
     shopName: '', currencySymbol: 'Rs.', currencyCode: 'LKR', username: '', password: '', repeat: '',
   });
-  const [kind, setKind] = useState<'shop' | 'restaurant'>('shop');
+  const kind = useApp((s) => s.business);
+  const setKind = useApp((s) => s.setBusiness);
   const { busy, error, run } = useAction();
   const bind = (key: keyof typeof form) => ({
     value: form[key],
@@ -34,7 +35,7 @@ export default function SetupScreen() {
         <Field label="Shop name" {...bind('shopName')} />
         <Choice
           label="Type of business" value={kind} onChange={setKind}
-          options={[{ value: 'shop', label: 'Shop' }, { value: 'restaurant', label: 'Restaurant or café' }]}
+          options={BUSINESSES}
         />
         <Field label="Currency symbol" {...bind('currencySymbol')} />
         <Field label="Currency code" autoCapitalize="characters" maxLength={3} {...bind('currencyCode')} />

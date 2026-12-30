@@ -7,7 +7,7 @@ import { useApp, useReady } from '@/stores/app';
 import { autoSync, useSync } from '@/stores/sync';
 import { runWaiterServer, useWaiterOrders } from '@/stores/waiterOrders';
 import { Body, Button, Message, useAction } from './components';
-import { printHtml } from './print';
+import { printReceipt } from './print';
 import { Sheet } from './Sheet';
 
 const SYNC_EVERY = 5 * 60_000;
@@ -46,7 +46,7 @@ function NewTicket() {
       ))}
       {waiting > 1 ? <Message kind="info" text={`${waiting - 1} more waiting.`} /> : null}
       <Message text={error} />
-      <Button title="Print for the kitchen" busy={busy} onPress={() => run(async () => { await printHtml(kotHtml(ticket, settings)); done(ticket.id); })} />
+      <Button title="Print for the kitchen" busy={busy} onPress={() => run(async () => { await printReceipt(kotHtml(ticket, settings), settings, { kitchen: true }); done(ticket.id); })} />
     </Sheet>
   );
 }

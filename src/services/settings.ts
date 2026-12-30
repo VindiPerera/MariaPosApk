@@ -54,6 +54,14 @@ export const SETTING_DEFAULTS = {
   // Mobile only
   barcode_paper: 'a4',
   cloud_auto_sync: '1',
+  print_after_sale: '0',
+  /** Paired Bluetooth printers. Empty: Android's print window is used. */
+  printer_address: '',
+  printer_name: '',
+  kitchen_printer_address: '',
+  kitchen_printer_name: '',
+  printer_cut: '1',
+  printer_drawer: '0',
   loyalty_enabled: '1',
   restaurant_mode: '0',
   invoice_prefix: '',
@@ -114,7 +122,7 @@ function validate(key: SettingKey, value: string) {
   const amount = /^\d+(\.\d{1,2})?$/.test(value) && Number(value) <= 999999.99;
   if (/_charge_value$/.test(key) && !amount) throw new Error('Enter each charge as a number, such as 10 or 150.50.');
   if (/_charge_type$/.test(key) && value !== 'pct' && value !== 'flat') throw new Error('Choose percent or fixed.');
-  if (/_enabled$|^restaurant_mode$|^kot_print_separately$|^cloud_auto_sync$/.test(key) && !onOff) throw new Error('Choose on or off.');
+  if (/_enabled$|^restaurant_mode$|^kot_print_separately$|^cloud_auto_sync$|^print_after_sale$|^printer_cut$|^printer_drawer$/.test(key) && !onOff) throw new Error('Choose on or off.');
   const millimetres = (min: number, max: number) => /^\d+(\.\d+)?$/.test(value) && Number(value) >= min && Number(value) <= max;
   const checks: Partial<Record<SettingKey, [boolean, string]>> = {
     currency_symbol: [value !== '', 'Enter the currency symbol.'],

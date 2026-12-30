@@ -7,7 +7,7 @@ import { getDelivery } from '@/services/suppliers';
 import { useReady } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Message, Screen, useAction } from '@/ui/components';
-import { printHtml, shareHtml } from '@/ui/print';
+import { printReceipt, shareHtml } from '@/ui/print';
 import { useLoad } from '@/ui/useLoad';
 
 export default function DeliveryScreen() {
@@ -37,7 +37,7 @@ export default function DeliveryScreen() {
         ))}
       </Card>
       <Message text={error} />
-      <Button title="Print" busy={busy} onPress={() => run(async () => { await printHtml(deliveryHtml(delivery, lines, settings)); })} />
+      <Button title="Print" busy={busy} onPress={() => run(async () => { await printReceipt(deliveryHtml(delivery, lines, settings), settings); })} />
       <Button title="Share as PDF" variant="secondary" disabled={busy} onPress={() => run(() => shareHtml(deliveryHtml(delivery, lines, settings), settings, lines.length))} />
     </Screen>
   );
