@@ -22,7 +22,7 @@ export default function AccountScreen() {
     const account = await getAccount(db, id);
     if (!account) throw new Error('This account no longer exists.');
     return { account, book: valid ? await getPassbook(db, id, from, to, LIMIT) : null };
-  }, [db, id, from, to, valid]));
+  }, [db, id, from, to, valid]), { live: true });
   const removal = useAction();
   const open = (row: PassbookRow) => {
     if (row.source === 'manual') router.push(`/bank/entry/${row.id}?account=${id}`);

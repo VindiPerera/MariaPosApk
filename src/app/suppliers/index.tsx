@@ -11,7 +11,7 @@ import { useLoad } from '@/ui/useLoad';
 export default function SuppliersScreen() {
   const { db, settings } = useReady();
   const [search, setSearch] = useState('');
-  const { data, error } = useLoad(useCallback(() => listSuppliers(db, search), [db, search]));
+  const { data, error } = useLoad(useCallback(() => listSuppliers(db, search), [db, search]), { live: true });
   const owed = data?.reduce((sum, s) => sum + s.owed, 0) ?? 0;
   return (
     <ListPage

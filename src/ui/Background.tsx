@@ -10,7 +10,8 @@ import { Body, Button, Message, useAction } from './components';
 import { printReceipt } from './print';
 import { Sheet } from './Sheet';
 
-const SYNC_EVERY = 5 * 60_000;
+/** As often as the desktop. */
+const SYNC_EVERY = 60_000;
 
 /** Work that goes on whatever screen is open: cloud sync, and orders from waiters' phones. */
 export function Background() {

@@ -165,6 +165,9 @@ export async function saveSmsCredits(db: Database, credits: number, enabled = tr
   );
 }
 
+/** The cloud answered, but could not do this one thing. Other requests can still work. */
+export class CloudFault extends Error {}
+
 /** Calls the cloud as this shop. Errors are worded for the person using the app. */
 export async function callCloud(db: Database, path: string, options: { body?: unknown; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
   const token = await SecureStore.getItemAsync(TOKEN_KEY);
@@ -181,7 +184,7 @@ export async function callCloud(db: Database, path: string, options: { body?: un
   }
   if (response.status === 401) throw new Error('The cloud did not accept this license. Sign in again under Settings, License.');
   const data = await readJson(response);
-  if (!response.ok || !data) throw new Error(`The cloud had a problem (${response.status}). Try again later.`);
+  if (!response.ok || !data) throw new CloudFault(`The cloud had a problem (${response.status}). Try again later.`);
   return data;
 }
 

@@ -17,7 +17,7 @@ export default function PlansScreen() {
   const { data, error: loadError, reload } = useLoad(useCallback(async () => {
     const [plans, categories] = await Promise.all([listPlans(db), listExpenseCategories(db)]);
     return { plans, categories };
-  }, [db]));
+  }, [db]), { live: true });
   const { busy, error, run } = useAction();
   const stop = useAction();
   const set = (changes: Partial<typeof form>) => setForm({ ...form, ...changes });

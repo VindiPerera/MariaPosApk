@@ -38,7 +38,7 @@ export default function SalesScreen() {
       total: ['Total', '', '', '', '', totals.refunded, totals.total],
     }];
   };
-  const { data, error } = useLoad(load);
+  const { data, error } = useLoad(load, { live: true });
 
   return (
     <FlatList

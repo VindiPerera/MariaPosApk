@@ -2,7 +2,7 @@ import type { Database } from '@/db/database';
 import { refreshCheques } from '../cheques';
 import { callCloud, getLicenseStatus, refreshLicense } from '../license';
 import { localNow, utcNow } from '../time';
-import { fetchChanges, saveChanges } from './pull';
+import { fetchChanges, saveChanges, type Late } from './pull';
 import { buildRounds } from './push';
 
 const EPOCH = '1970-01-01T00:00:00';
@@ -14,9 +14,20 @@ export interface SyncStatus {
   lastOk: string;
   ok: boolean;
   message: string;
+  /** 'ok' or what went wrong, for the upload and each list that is downloaded. */
+  steps?: Record<string, string>;
 }
 
-const KEYS = { push: 'cloud_push_watermark', pull: 'cloud_pull_watermark', account: 'cloud_sync_account', status: 'cloud_sync_status' };
+/** The same parts as in the desktop's sync status. */
+export const STEP_LABELS: Record<string, string> = {
+  push: 'Upload (sales, stock, shifts…)', suppliers: 'Suppliers', tax_classes: 'Tax classes', products: 'Products', product_suppliers: 'Product suppliers',
+  stock_adjustments: 'Stock adjustments', stock_history: 'Stock history', grr_sessions: 'Deliveries', supplier_credit_bills: 'Supplier bills',
+  supplier_credit_payments: 'Supplier payments', expense_categories: 'Expense categories', expense_range_plans: 'Repeating expenses', expenses: 'Expenses',
+  customers: 'Customers', customer_credit_bills: 'Customer bills', customer_credit_payments: 'Customer payments', bank_accounts: 'Bank accounts',
+  bank_entries: 'Bank entries', bank_cheques: 'Cheques', bank_cheque_events: 'Cheque history',
+};
+
+const KEYS = { push: 'cloud_push_watermark', pull: 'cloud_pull_watermark', late: 'cloud_pull_late', account: 'cloud_sync_account', status: 'cloud_sync_status' };
 
 const read = async (db: Database, key: string) => (await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [key]))?.value ?? '';
 const save = (db: Database, key: string, value: string) => db.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [key, value]);
@@ -33,8 +44,12 @@ export async function getChangedAccount(db: Database): Promise<{ from: string; t
 
 /** Sends everything on this phone to the account that is signed in now, and downloads everything it has. */
 export async function acceptAccount(db: Database): Promise<void> {
-  await db.run(`DELETE FROM app_settings WHERE key IN ('${KEYS.push}', '${KEYS.pull}', '${KEYS.account}')`);
+  await db.run(`DELETE FROM app_settings WHERE key IN ('${KEYS.push}', '${KEYS.pull}', '${KEYS.late}', '${KEYS.account}')`);
 }
+
+const readLate = async (db: Database): Promise<Late> => {
+  try { return JSON.parse(await read(db, KEYS.late)) as Late; } catch { return {}; }
+};
 
 let running: Promise<SyncStatus> | null = null;
 
@@ -49,6 +64,7 @@ export const syncFinished = async (): Promise<void> => { await running; };
 
 async function runSync(db: Database): Promise<SyncStatus> {
   let message = '';
+  let steps: Record<string, string> = {};
   try {
     const { username = '', valid, kind } = await getLicenseStatus(db);
     if (!username) throw new Error('Cloud sync needs a license. Sign in under Settings, License.');
@@ -66,19 +82,26 @@ async function runSync(db: Database): Promise<SyncStatus> {
       await save(db, KEYS.account, username);
     }
     await save(db, KEYS.push, start);
+    steps = { push: 'ok' };
 
-    const changes = await fetchChanges((path) => callCloud(db, path, { timeoutMs: 120_000 }), (await read(db, KEYS.pull)) || EPOCH);
+    const changes = await fetchChanges((path) => callCloud(db, path, { timeoutMs: 120_000 }), (await read(db, KEYS.pull)) || EPOCH, await readLate(db));
     const failed = await saveChanges(db, changes);
     // Older than every answer, so a change made while we were reading is read again next time
-    await save(db, KEYS.pull, changes.serverTime);
+    await db.write(async (tx) => {
+      await tx.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?), (?, ?)', [KEYS.pull, changes.serverTime, KEYS.late, JSON.stringify(changes.late)]);
+    });
+    steps = { ...steps, ...changes.steps };
+    const waiting = Object.keys(changes.late).length;
+    if (waiting) message = `${waiting} part(s) could not be downloaded. Sync will try again.`;
     if (failed) message = `${failed} change(s) from the cloud could not be saved on this phone.`;
     await refreshLicense(db); // brings the SMS credit too
   } catch (error) {
     message = error instanceof Error ? error.message : 'Sync did not finish. Try again.';
+    if (!steps.push) steps = { push: message };
   }
   const at = localNow();
   const status: SyncStatus = {
-    at, ok: !message, message: message || 'Everything is up to date.', lastOk: message ? (await getSyncStatus(db))?.lastOk ?? '' : at,
+    at, ok: !message, message: message || 'Everything is up to date.', lastOk: message ? (await getSyncStatus(db))?.lastOk ?? '' : at, steps,
   };
   await save(db, KEYS.status, JSON.stringify(status));
   return status;

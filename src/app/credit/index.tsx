@@ -13,7 +13,7 @@ import { useLoad } from '@/ui/useLoad';
 export default function CreditScreen() {
   const { db, settings } = useReady();
   const [search, setSearch] = useState('');
-  const { data, error } = useLoad(useCallback(() => listDebtors(db, search), [db, search]));
+  const { data, error } = useLoad(useCallback(() => listDebtors(db, search), [db, search]), { live: true });
   return (
     <ListPage
       data={data} error={error} keyOf={(d) => d.id} empty={search ? 'Nothing found.' : 'Nobody owes you money.'}
