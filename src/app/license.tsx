@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { TRIAL_PERIOD_DAYS } from '@/config/app';
 import { startTrial } from '@/services/license';
 import { useApp, useReady } from '@/stores/app';
@@ -27,6 +28,10 @@ export default function LicenseScreen() {
           />
         </Card>
       ) : null}
+      <Card title="Is this a waiter's phone?">
+        <Body>It only takes table orders for the main POS on the same Wi-Fi, and needs no license.</Body>
+        <Button title="Use as a waiter phone" variant="secondary" onPress={() => router.push('/connect')} />
+      </Card>
     </Screen>
   );
 }

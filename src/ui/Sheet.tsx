@@ -5,7 +5,7 @@ import { Button, Card } from './components';
 import { space } from './theme';
 
 /** A small window over the current screen. Mount it to open. */
-export function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Sheet({ title, children, onClose, closeTitle = 'Cancel' }: { title: string; children: ReactNode; onClose: () => void; closeTitle?: string }) {
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
@@ -14,7 +14,7 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
           <ScrollView style={styles.box} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <Card title={title}>
               {children}
-              <Button title="Cancel" variant="secondary" onPress={onClose} />
+              <Button title={closeTitle} variant="secondary" onPress={onClose} />
             </Card>
           </ScrollView>
         </SafeAreaView>

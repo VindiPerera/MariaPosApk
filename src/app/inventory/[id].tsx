@@ -145,6 +145,9 @@ export default function ProductScreen() {
           subtitle="Unsaved changes on this page are kept"
         />
       )) : null}
+      {id ? (
+        <Row icon="barcode-outline" title="Print barcode labels" subtitle="Uses the saved name and price" onPress={() => router.push(`/inventory/labels/${id}`)} />
+      ) : null}
       {id && !form.variants ? (
         <Row icon="business-outline" title="Suppliers of this product" subtitle="Unsaved changes on this page are kept" onPress={() => router.push(`/inventory/suppliers/${id}`)} />
       ) : null}

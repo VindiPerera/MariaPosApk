@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -6,9 +6,24 @@ import { AppState } from 'react-native';
 import { can } from '@/services/permissions';
 import { useApp } from '@/stores/app';
 import { Body, Button, Card, Screen } from '@/ui/components';
+import { Background } from '@/ui/Background';
 import { colors, useAccent } from '@/ui/theme';
 
 SplashScreen.preventAutoHideAsync();
+
+/** Shown instead of closing the app when a screen has a fault. Saved data is not affected. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  useEffect(() => { SplashScreen.hide(); }, []);
+  return (
+    <Screen centered>
+      <Card title="Something went wrong">
+        <Body>Everything already saved is safe. If this happens again, send this text to your MariaPoS provider:</Body>
+        <Body>{error.message}</Body>
+        <Button title="Try again" onPress={() => void retry()} />
+      </Card>
+    </Screen>
+  );
+}
 
 export default function RootLayout() {
   const { phase, user, start, reload } = useApp();
@@ -37,11 +52,13 @@ export default function RootLayout() {
   }
 
   const licensed = phase.license.valid;
+  const waiter = !licensed && !!phase.waiter;
   const signedIn = licensed && !!user;
   const isAdmin = signedIn && user.role === 'admin';
   return (
     <>
-      <StatusBar style={signedIn ? 'light' : 'dark'} />
+      <Background />
+      <StatusBar style={signedIn || waiter ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: accent },
@@ -49,8 +66,13 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: colors.background },
         }}
       >
-        <Stack.Protected guard={!licensed}>
+        <Stack.Protected guard={waiter}>
+          <Stack.Screen name="waiter/index" options={{ title: 'Tables' }} />
+          <Stack.Screen name="waiter/[id]" options={{ title: 'Order' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={!licensed && !waiter}>
           <Stack.Screen name="license" options={{ headerShown: false }} />
+          <Stack.Screen name="connect" options={{ title: 'Waiter phone' }} />
         </Stack.Protected>
         <Stack.Protected guard={licensed && phase.needsSetup}>
           <Stack.Screen name="setup" options={{ headerShown: false }} />
@@ -121,6 +143,7 @@ export default function RootLayout() {
           <Stack.Screen name="inventory/expiring" options={{ title: 'Expiring soon' }} />
           <Stack.Screen name="inventory/categories" options={{ title: 'Categories' }} />
           <Stack.Screen name="inventory/taxes" options={{ title: 'Taxes' }} />
+          <Stack.Screen name="inventory/labels/[id]" options={{ title: 'Barcode labels' }} />
           <Stack.Screen name="inventory/import" options={{ title: 'Import products' }} />
           <Stack.Screen name="wastage/index" options={{ title: 'Wastage' }} />
           <Stack.Screen name="wastage/[id]" options={{ title: 'Wastage' }} />
@@ -132,6 +155,9 @@ export default function RootLayout() {
           <Stack.Screen name="settings/restaurant" options={{ title: 'Restaurant' }} />
           <Stack.Screen name="settings/loyalty" options={{ title: 'Points and promo codes' }} />
           <Stack.Screen name="settings/bank" options={{ title: 'Card and transfer sales' }} />
+          <Stack.Screen name="settings/cloud" options={{ title: 'Cloud sync and SMS' }} />
+          <Stack.Screen name="settings/labels" options={{ title: 'Barcode labels' }} />
+          <Stack.Screen name="settings/waiter" options={{ title: 'Waiter phones' }} />
           <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
           <Stack.Screen name="settings/license" options={{ title: 'License' }} />
           <Stack.Screen name="settings/audit" options={{ title: 'Audit log' }} />

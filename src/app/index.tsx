@@ -4,6 +4,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
 import type { SettingKey } from '@/services/settings';
 import { useApp, useReady, useUser } from '@/stores/app';
+import { describeSync, useSync } from '@/stores/sync';
 import { Body, Button, Card, Screen, type IconName } from '@/ui/components';
 import { colors, space, useAccent } from '@/ui/theme';
 
@@ -43,6 +44,7 @@ export default function HomeScreen() {
   const { license, settings } = useReady();
   const signOut = useApp((s) => s.signOut);
   const accent = useAccent();
+  const status = useSync((s) => s.status);
   const tiles = TILES.filter(({ needs, restaurant, option }) =>
     (!restaurant || settings.restaurant_mode === '1') && (!option || settings[option] === '1')
     && (!needs || (needs === 'admin' ? user.role === 'admin' : can(user, needs))));
@@ -59,6 +61,7 @@ export default function HomeScreen() {
         <Body>
           {ROLE_LABELS[user.role]}
           {license.kind === 'trial' ? `  •  Free trial: ${license.daysRemaining} day(s) left` : ''}
+          {license.kind === 'license' && settings.cloud_auto_sync === '1' && status ? `\n${describeSync(status)}` : ''}
         </Body>
       </Card>
       <View style={styles.grid}>

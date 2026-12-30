@@ -141,7 +141,37 @@ export async function refreshLicense(db: Database): Promise<boolean> {
     'UPDATE active_license SET expiry_date = ?, is_suspended = ?, last_verified_at = ? WHERE is_active = 1',
     [expiry, data?.is_suspended ? 1 : 0, now],
   );
+  if (data && 'sms_credits_remaining' in data) {
+    await saveSmsCredits(db, Number(data.sms_credits_remaining) || 0, !!data.sms_enabled);
+  }
   return true;
+}
+
+export async function saveSmsCredits(db: Database, credits: number, enabled = true): Promise<void> {
+  await db.run(
+    "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('sms_credits_remaining', ?), ('sms_enabled', ?)",
+    [String(credits), enabled ? '1' : '0'],
+  );
+}
+
+/** Calls the cloud as this shop. Errors are worded for the person using the app. */
+export async function callCloud(db: Database, path: string, options: { body?: unknown; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  if (!token) throw new Error('Sign in with a license first, under Settings, License.');
+  let response: Response;
+  try {
+    response = await request(`${await getCloudUrl(db)}/api/${path}`, options.timeoutMs ?? 60_000, {
+      method: options.body === undefined ? 'GET' : 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    });
+  } catch {
+    throw new Error('Cannot reach the cloud. Check your internet connection.');
+  }
+  if (response.status === 401) throw new Error('The cloud did not accept this license. Sign in again under Settings, License.');
+  const data = await readJson(response);
+  if (!response.ok || !data) throw new Error(`The cloud had a problem (${response.status}). Try again later.`);
+  return data;
 }
 
 /** Passwords and tokens are sent to this address, so it must be HTTPS. */

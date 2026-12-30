@@ -5,9 +5,11 @@ import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { creditHtml } from '@/services/receipt';
 import { SETTLE_METHODS, type SettleMethod } from '@/services/settlement';
-import { useReady, useUser } from '@/stores/app';
+import { reminderText, sendCreditReminder } from '@/services/sms';
+import { useApp, useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
+import { confirm } from '@/ui/confirm';
 import { printHtml, shareHtml } from '@/ui/print';
 import { ShiftGate } from '@/ui/ShiftGate';
 import { useLoad } from '@/ui/useLoad';
@@ -32,6 +34,9 @@ function Credit() {
   const { data, error: loadError, reload } = useLoad(load);
   const { busy, error, run } = useAction();
   const printing = useAction();
+  const sms = useAction();
+  const [sent, setSent] = useState(false);
+  const reloadApp = useApp((s) => s.reload);
   if (!data) return <Screen><Message text={loadError} /></Screen>;
 
   const { customer, credit } = data;
@@ -44,6 +49,12 @@ function Credit() {
     setBill('');
     reload();
   });
+  const remind = () => confirm('Send a reminder by SMS?', `To ${customer.phone}:\n\n${reminderText(customer.name, credit.owed, settings)}`, 'Send', () => void sms.run(async () => {
+    setSent(false);
+    await sendCreditReminder(db, user, id, settings);
+    setSent(true);
+    await reloadApp();
+  }));
   const html = () => creditHtml(customer, credit, settings);
 
   return (
@@ -75,6 +86,13 @@ function Credit() {
             <Body key={p.id}>{money(p.amount)}  •  {SETTLE_METHODS.find((m) => m.value === p.payment_method)?.label ?? p.payment_method}  •  {p.invoice_number}{'\n'}{[p.payment_date, p.cashier, p.notes].filter(Boolean).join('  •  ')}</Body>
           ))}
         </Card>
+      ) : null}
+      {settings.sms_enabled === '1' && customer.phone && credit.owed > 0 ? (
+        <>
+          <Message text={sms.error} />
+          {sent ? <Message kind="info" text="The reminder was sent." /> : null}
+          <Button title={`Send SMS reminder (${settings.sms_credits_remaining} left)`} variant="secondary" busy={sms.busy} onPress={remind} />
+        </>
       ) : null}
       <Message text={printing.error} />
       <Button title="Print statement" variant="secondary" busy={printing.busy} onPress={() => printing.run(async () => { await printHtml(html()); })} />

@@ -11,6 +11,11 @@ export default function SettingsScreen() {
       <Row icon="restaurant-outline" title="Restaurant features" subtitle={settings.restaurant_mode === '1' ? 'On: tables, kitchen tickets, charges' : 'Off: working as a normal shop'} onPress={() => router.push('/settings/restaurant')} />
       <Row icon="gift-outline" title="Points and promo codes" subtitle="Loyalty points and discount codes" onPress={() => router.push('/settings/loyalty')} />
       <Row icon="library-outline" title="Card and transfer sales" subtitle="Which bank account they go into" onPress={() => router.push('/settings/bank')} />
+      {settings.restaurant_mode === '1' && settings.table_management_enabled === '1' ? (
+        <Row icon="phone-portrait-outline" title="Waiter phones" subtitle={settings.waiter_api_enabled === '1' ? 'On: waiters can send orders' : 'Off'} onPress={() => router.push('/settings/waiter')} />
+      ) : null}
+      <Row icon="cloud-outline" title="Cloud sync and SMS" subtitle="Share data between devices" onPress={() => router.push('/settings/cloud')} />
+      <Row icon="barcode-outline" title="Barcode labels" subtitle="Label size and paper" onPress={() => router.push('/settings/labels')} />
       <Row icon="color-palette-outline" title="Appearance" subtitle="App color" onPress={() => router.push('/settings/appearance')} />
       <Row icon="shield-checkmark-outline" title="License" subtitle="Status and sign-in" onPress={() => router.push('/settings/license')} />
       <Row icon="list-outline" title="Audit log" subtitle="Who did what, and when" onPress={() => router.push('/settings/audit')} />

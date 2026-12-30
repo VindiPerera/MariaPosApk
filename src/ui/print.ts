@@ -22,6 +22,13 @@ export async function shareA4(html: string) {
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share report' });
 }
 
+/** Shares labels as a PDF with the page size of the label paper. */
+export async function shareLabels(html: string, page: { width: number; height: number }) {
+  const points = 72 / 25.4;
+  const { uri } = await Print.printToFileAsync({ html, width: Math.round(page.width * points), height: Math.round(page.height * points) });
+  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share labels' });
+}
+
 export async function shareCsv(name: string, csv: string) {
   const file = new File(Paths.cache, `${name.replace(/[^a-z0-9-]+/gi, '-')}.csv`);
   file.create({ overwrite: true });

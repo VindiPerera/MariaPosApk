@@ -40,7 +40,19 @@ export const SETTING_DEFAULTS = {
   bank_transfer_sales_account: '',
   loyalty_earn_rate: '1',
   loyalty_redeem_rate: '100',
+  barcode_label_width: '40',
+  barcode_label_height: '30',
+  barcode_columns_per_row: '3',
+  barcode_gap_x: '2',
+  barcode_gap_y: '5',
+  /** The last answer from the cloud. Not edited by hand. */
+  sms_enabled: '0',
+  sms_credits_remaining: '0',
+  waiter_api_enabled: '0',
+  waiter_api_pin: '',
   // Mobile only
+  barcode_paper: 'a4',
+  cloud_auto_sync: '1',
   loyalty_enabled: '1',
   restaurant_mode: '0',
   invoice_prefix: '',
@@ -101,7 +113,8 @@ function validate(key: SettingKey, value: string) {
   const amount = /^\d+(\.\d{1,2})?$/.test(value) && Number(value) <= 999999.99;
   if (/_charge_value$/.test(key) && !amount) throw new Error('Enter each charge as a number, such as 10 or 150.50.');
   if (/_charge_type$/.test(key) && value !== 'pct' && value !== 'flat') throw new Error('Choose percent or fixed.');
-  if (/_enabled$|^restaurant_mode$|^kot_print_separately$/.test(key) && !onOff) throw new Error('Choose on or off.');
+  if (/_enabled$|^restaurant_mode$|^kot_print_separately$|^cloud_auto_sync$/.test(key) && !onOff) throw new Error('Choose on or off.');
+  const millimetres = (min: number, max: number) => /^\d+(\.\d+)?$/.test(value) && Number(value) >= min && Number(value) <= max;
   const checks: Partial<Record<SettingKey, [boolean, string]>> = {
     currency_symbol: [value !== '', 'Enter the currency symbol.'],
     currency_decimals: [wholeNumber(0, 4), 'Decimal places must be from 0 to 4.'],
@@ -112,6 +125,13 @@ function validate(key: SettingKey, value: string) {
     bill_name: [value !== '', 'Enter the business name.'],
     bill_language: [['en', 'si', 'ta'].includes(value), 'Choose a bill language.'],
     bill_width: [wholeNumber(16, 128), 'Bill width must be from 16 to 128 characters.'],
+    barcode_label_width: [millimetres(10, 210), 'The label width must be from 10 to 210 mm.'],
+    barcode_label_height: [millimetres(10, 297), 'The label height must be from 10 to 297 mm.'],
+    barcode_columns_per_row: [wholeNumber(1, 10), 'Labels in a row must be from 1 to 10.'],
+    barcode_gap_x: [millimetres(0, 50), 'The gap must be from 0 to 50 mm.'],
+    barcode_gap_y: [millimetres(0, 50), 'The gap must be from 0 to 50 mm.'],
+    barcode_paper: [value === 'a4' || value === 'roll', 'Choose the paper.'],
+    waiter_api_pin: [/^\d{6}$/.test(value), 'The waiter PIN must have 6 digits.'],
     theme_accent: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
     invoice_prefix: [isValidInvoicePrefix(value), 'The bill prefix must be 2 to 6 capital letters or numbers.'],
   };

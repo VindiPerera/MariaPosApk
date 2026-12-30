@@ -24,16 +24,17 @@ export const unsentQuantity = (line: CartLine) => Math.max(round6(line.quantity 
 
 /**
  * Records a kitchen ticket with only what the kitchen does not have yet, and marks it as sent.
- * Every ticket gets the next order number of the day.
+ * Every ticket gets the next order number of the day. With `only`, other unsent lines stay unsent.
  */
 export async function sendKot(
   db: Database, actor: Actor, lines: CartLine[], table: { id: number; number: number } | null,
+  only: (line: CartLine) => boolean = () => true,
 ): Promise<{ ticket: KotTicket; lines: CartLine[] }> {
-  const items = lines.filter((l) => unsentQuantity(l) > 0).map((l): KotItem => ({
+  const items = lines.filter((l) => only(l) && unsentQuantity(l) > 0).map((l): KotItem => ({
     product_name: l.product_name, quantity: unsentQuantity(l), is_unit: l.unit !== null, unit_label: l.unit ?? '', is_parcel: l.is_parcel,
   }));
   if (!items.length) throw new Error('The kitchen already has everything in this order.');
-  const sent = lines.map((l) => ({ ...l, kot_sent_qty: l.quantity }));
+  const sent = lines.map((l) => (only(l) ? { ...l, kot_sent_qty: l.quantity } : l));
   const id = await db.write(async (tx) => {
     const shift = await requireShift(tx, actor.id);
     const orderId = table ? await writeTableOrder(tx, actor, table.id, sent) : null;

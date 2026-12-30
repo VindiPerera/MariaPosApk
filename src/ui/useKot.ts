@@ -13,9 +13,12 @@ export function useKot() {
   const enabled = settings.restaurant_mode === '1' && settings.kot_enabled === '1';
 
   const send = async () => {
-    const { lines: current, table } = useCart.getState();
-    const { ticket, lines: sent } = await sendKot(db, user, current, table);
-    useCart.setState({ lines: sent, orderNumber: ticket.order_number });
+    const ticket = await useCart.getState().alone(async () => {
+      const { lines: current, table } = useCart.getState();
+      const sent = await sendKot(db, user, current, table);
+      useCart.setState({ lines: sent.lines, orderNumber: sent.ticket.order_number });
+      return sent.ticket;
+    });
     // The ticket is saved by now, so a printer problem must not look like a failed order
     await printHtml(kotHtml(ticket, settings)).catch((e) => Alert.alert(
       'Ticket saved, but not printed', `${errorMessage(e)}\n\nYou can print it again under Kitchen tickets.`));

@@ -52,9 +52,9 @@ export async function changeStock(tx: SqlDriver, change: StockChange) {
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [productId, quantity, change.type, change.reason, change.userId, randomUUID(), now],
   );
-  await tx.run('UPDATE products SET stock_quantity = ROUND(stock_quantity + ?, 6), updated_at = ? WHERE id = ?', [
-    quantity, now, productId,
-  ]);
+  // updated_at stays as it is: it marks edits to the product itself. If a sale moved it, sync would think this
+  // phone's price is the newest and undo a price change made on another device.
+  await tx.run('UPDATE products SET stock_quantity = ROUND(stock_quantity + ?, 6) WHERE id = ?', [quantity, productId]);
 
   if (quantity < 0) return takeFromBatches(tx, productId, -quantity, product.cost, now);
   if (change.restore) {
@@ -68,6 +68,39 @@ export async function changeStock(tx: SqlDriver, change: StockChange) {
     await addBatch(tx, productId, quantity, product.cost, product.price, change.batch?.receivedAt ?? localNow(), change.batch);
   }
   return { unitCost: product.cost, allocations: [] as Allocation[] };
+}
+
+/**
+ * A stock change that already happened on another device. It is never refused, so stock can go below zero when two
+ * devices sell the last item. The uuid makes sure the same change is not counted twice. `counted` means the
+ * product's stock already includes it, so it is only written down.
+ */
+export async function applyRemoteStock(tx: SqlDriver, change: {
+  productId: number; quantity: number; type: string; reason: string | null; uuid: string; updatedAt: string; counted?: boolean;
+  batch?: BatchDetails & { cost: number; price: number };
+}): Promise<boolean> {
+  const { productId, quantity, batch } = change;
+  const { changes } = await tx.run(
+    `INSERT OR IGNORE INTO stock_history (product_id, quantity_change, change_type, reason, uuid, updated_at, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime(?6, 'localtime'))`,
+    [productId, quantity, change.type, change.reason, change.uuid, change.updatedAt],
+  );
+  if (!changes || change.counted) return !!changes;
+  const product = await tx.get<{ stock: number; cost: number; price: number; is_unlimited: number }>(
+    'SELECT ROUND(COALESCE(stock_quantity, 0) + ?, 6) AS stock, COALESCE(cost, 0) AS cost, price, is_unlimited FROM products WHERE id = ?',
+    [quantity, productId],
+  );
+  if (!product || product.is_unlimited) return true;
+  await tx.run('UPDATE products SET stock_quantity = ? WHERE id = ?', [product.stock, productId]);
+  if (batch) await addBatch(tx, productId, quantity, batch.cost, batch.price, batch.receivedAt, batch);
+  // Batches must add up to the stock on hand
+  const held = await tx.get<{ n: number }>(
+    'SELECT COALESCE(SUM(quantity_remaining), 0) AS n FROM stock_batches WHERE product_id = ? AND deleted = 0', [productId],
+  );
+  const missing = round6(Math.max(product.stock, 0) - held!.n);
+  if (missing < 0) await takeFromBatches(tx, productId, -missing, product.cost, utcNow());
+  if (missing > 0) await addBatch(tx, productId, missing, product.cost, product.price, localNow());
+  return true;
 }
 
 /** Takes the soonest-expiring stock first, then the oldest. Returns the average cost of what was taken. */

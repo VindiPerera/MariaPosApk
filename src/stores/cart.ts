@@ -23,6 +23,10 @@ interface CartStore extends Order {
   change: (work: (lines: CartLine[]) => CartLine[] | Promise<CartLine[]>) => Promise<void>;
   add: (product: Pick<Sellable, 'id'>, quantity: number, like?: CartLine) => Promise<void>;
   openTable: (table: { id: number; number: number }) => Promise<void>;
+  /** Changes a table's order from outside this screen. Waits its turn, and shows the result if that table is open here. */
+  changeTable: (tableId: number, work: () => Promise<CartLine[]>) => Promise<void>;
+  /** Work that uses the whole order, such as payment. Nothing else can change the order meanwhile. */
+  alone: <T>(work: () => Promise<T>) => Promise<T>;
   /** Starts a new bill. An order on a table stays on the table. */
   reset: (orderType?: OrderType) => void;
 }
@@ -40,7 +44,7 @@ const session = () => {
 
 export const useCart = create<CartStore>((set, get) => {
   let queue: Promise<unknown> = Promise.resolve();
-  const enqueue = (job: () => Promise<void>) => {
+  const enqueue = <T>(job: () => Promise<T>) => {
     const result = queue.then(job);
     queue = result.catch(() => undefined);
     return result;
@@ -74,6 +78,13 @@ export const useCart = create<CartStore>((set, get) => {
       if (unsaved.length) await saveTableOrder(db, user, table.id, unsaved);
       if (unsaved.length) set({ table, orderType: 'dine_in' });
       else set({ ...EMPTY, wholesale: current.wholesale, lines: saved, table, orderType: 'dine_in' });
+    }),
+
+    alone: (work) => enqueue(work),
+
+    changeTable: (tableId, work) => enqueue(async () => {
+      const lines = await work();
+      if (get().table?.id === tableId) set({ lines });
     }),
 
     reset: (orderType = 'takeaway') => set({ ...EMPTY, orderType }),

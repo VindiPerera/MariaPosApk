@@ -115,7 +115,7 @@ export async function receiveStock(db: Database, actor: Actor, input: {
         ]);
       }
       // The product shows the newest price. Stock already on the shelf keeps its own price until it is sold.
-      await tx.run('UPDATE products SET cost = ?, price = ? WHERE id = ?', [l.unitCost, l.unitPrice, l.productId]);
+      await tx.run('UPDATE products SET cost = ?, price = ?, updated_at = ? WHERE id = ?', [l.unitCost, l.unitPrice, utcNow(), l.productId]);
       await changeStock(tx, {
         productId: l.productId, quantity: l.quantity, type: 'addition', reason: `${grn} from ${supplier.name}`, userId: actor.id,
         batch: { receiptId, receivedAt, lot: l.lot.trim() || null, expiry: l.expiry || null },

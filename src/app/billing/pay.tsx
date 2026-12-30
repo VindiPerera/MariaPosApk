@@ -8,6 +8,7 @@ import { parseNumber } from '@/services/numbers';
 import { checkout, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
+import { syncSoon } from '@/stores/sync';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { dayFromToday } from '@/ui/dates';
 import { Totals } from '@/ui/Totals';
@@ -18,7 +19,7 @@ const METHODS = (Object.keys(PAYMENT_LABELS) as PaymentMethod[]).map((value) => 
 const soFar = (text: string) => { try { return parseNumber(text, ''); } catch { return 0; } };
 
 export default function PayScreen() {
-  const { db, settings } = useReady();
+  const { db, settings, license } = useReady();
   const user = useUser();
   const cart = useCart();
   const { busy, error, run } = useAction();
@@ -62,10 +63,15 @@ export default function PayScreen() {
     }
   };
   const save = () => run(async () => {
-    const saleId = await checkout(db, user, settings, {
-      ...cart, orderType, promoCode: promo?.code, points: balance > 0 ? parseNumber(points, 'Points') : 0, payment: payment(),
+    const saleId = await cart.alone(async () => {
+      if (useCart.getState().lines !== cart.lines) throw new Error('A waiter just added to this order. Check the new total.');
+      const id = await checkout(db, user, settings, {
+        ...cart, orderType, promoCode: promo?.code, points: balance > 0 ? parseNumber(points, 'Points') : 0, payment: payment(),
+      });
+      cart.reset();
+      return id;
     });
-    cart.reset();
+    syncSoon();
     router.dismissTo('/billing');
     router.push(`/billing/bill/${saleId}`);
   });
@@ -100,6 +106,10 @@ export default function PayScreen() {
         {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
           <Row key={c.id} icon="person-outline" title={c.name} subtitle={c.phone ?? ''} onPress={() => cart.set({ customer: { name: c.name, phone: c.phone ?? '' } })} />
         ))}
+        {settings.sms_enabled === '1' && license.kind === 'license' && customer.phone.trim() ? (
+          <Message kind="info" text={Number(settings.sms_credits_remaining) > 0
+            ? `The bill is also sent by SMS (${settings.sms_credits_remaining} left).` : 'No SMS left, so the bill will not be sent by SMS.'} />
+        ) : null}
         {balance > 0 ? (
           <Field
             label="Use points" value={points} onChangeText={setPoints} keyboardType="decimal-pad"
