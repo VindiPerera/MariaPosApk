@@ -1,9 +1,10 @@
-import { Button, Card, Field, Message, Screen, Toggle } from '@/ui/components';
+import { Button, Card, Choice, Field, Message, Screen, Toggle } from '@/ui/components';
 import { useSettingsForm } from '@/ui/useSettingsForm';
 
 const KEYS = [
-  'currency_symbol', 'currency_code', 'currency_decimals', 'default_min_stock', 'variants_enabled', 'invoice_prefix',
+  'currency_symbol', 'currency_code', 'currency_decimals', 'default_min_stock', 'variants_enabled', 'invoice_prefix', 'auto_signout',
 ] as const;
+const SIGN_OUT = [{ value: '0', label: 'Never' }, { value: '15', label: '15 minutes' }, { value: '30', label: '30 minutes' }, { value: '60', label: '1 hour' }, { value: '240', label: '4 hours' }];
 
 export default function SystemSettings() {
   const { values, set, bind, save, busy, error } = useSettingsForm(KEYS);
@@ -26,6 +27,7 @@ export default function SystemSettings() {
           label="Bill number prefix" autoCapitalize="characters" autoCorrect={false} maxLength={6}
           hint="Every phone in the shop must have a different prefix" {...bind('invoice_prefix')}
         />
+        <Choice label="Sign out when nobody uses the app" value={values.auto_signout} options={SIGN_OUT} onChange={(v) => set('auto_signout', v)} />
       </Card>
       <Message text={error} />
       <Button title="Save" onPress={save} busy={busy} />

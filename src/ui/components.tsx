@@ -1,12 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
-  type TextInputProps,
+  ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage } from '@/stores/app';
-import { colors, space, TOUCH_HEIGHT, useAccent } from './theme';
+import { Text } from './Text';
+import { colors, space, TOUCH_HEIGHT, useAccent, useTextColor } from './theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -48,6 +48,7 @@ export function Field({ label, hint, secureTextEntry, style, ...input }: FieldPr
   const [hidden, setHidden] = useState(true);
   const [focused, setFocused] = useState(false);
   const accent = useAccent();
+  const color = useTextColor();
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
@@ -59,7 +60,7 @@ export function Field({ label, hint, secureTextEntry, style, ...input }: FieldPr
           secureTextEntry={secureTextEntry && hidden}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          style={[styles.input, input.multiline && styles.multiline, style]}
+          style={[styles.input, { color }, input.multiline && styles.multiline, style]}
         />
         {secureTextEntry ? (
           <Pressable

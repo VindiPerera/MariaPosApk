@@ -7,6 +7,7 @@ import { AmountRow } from '@/ui/AmountRow';
 import { Button, Card, Message, Row, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
 import { ListPage } from '@/ui/ListPage';
+import { ShareTables } from '@/ui/ShareTables';
 import { useLoad } from '@/ui/useLoad';
 import { usePeriod } from '@/ui/usePeriod';
 
@@ -50,6 +51,19 @@ export default function AccountScreen() {
               </Card>
             ) : null}
             {book && book.rows.length >= LIMIT ? <Message kind="info" text={`Showing the last ${LIMIT} entries. Choose fewer days to see the rest.`} /> : null}
+            {book?.rows.length ? (
+              <ShareTables
+                title={data?.account.name ?? 'Account'} period={`${from} to ${to}`} load={async () => {
+                  const all = await getPassbook(db, id, from, to, 20_000);
+                  return [{
+                    title: 'Passbook', columns: [{ label: 'Date', kind: 'text' as const }, { label: 'Entry', kind: 'text' as const }, { label: 'Details', kind: 'text' as const }, { label: 'In', kind: 'money' as const }, { label: 'Out', kind: 'money' as const }, { label: 'Balance', kind: 'money' as const }],
+                    rows: all.rows.map((r) => [r.entry_date.slice(0, 16), ENTRY_TYPES[r.entry_type]?.label ?? r.entry_type, [r.description, r.reference].filter(Boolean).join(' '),
+                      r.direction === 'credit' ? r.amount : null, r.direction === 'credit' ? null : r.amount, r.balance]),
+                    total: ['At the end', '', '', all.money_in, all.money_out, all.closing],
+                  }];
+                }}
+              />
+            ) : null}
             <Message text={removal.error} />
           </>
         )}

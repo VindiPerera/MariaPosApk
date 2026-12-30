@@ -5,7 +5,7 @@ import { logAction } from './audit';
 import { postSale } from './bank';
 import { chargeFor, getTotals, lineSubtotal, lineTax, type Amount, type CartLine, type OrderType } from './cart';
 import { findOrAddCustomer, WALK_IN } from './customers';
-import { applyPoints, findPromo, pointsValue, usePromo } from './loyalty';
+import { applyPoints, findPromo, pointsValue, countPromoUse } from './loyalty';
 import { round6 } from './numbers';
 import { can, type Actor } from './permissions';
 import type { Settings } from './settings';
@@ -43,18 +43,28 @@ export interface CheckoutInput {
   /** Loyalty points the customer uses on this bill. */
   points?: number;
   payment: Payment;
+  /** Someone who may give discounts and allowed this one. */
+  approvedBy?: Actor | null;
 }
 
 const money = (value: number) => Math.round((value + Number.EPSILON) * 1e4) / 1e4;
 
 /** Saves the sale, takes the stock, and frees the table, all in one step. Returns the sale's id. */
 export async function checkout(db: Database, actor: Actor, settings: Settings, input: CheckoutInput): Promise<number> {
+  const ready = await prepareSale(db, actor, settings, input);
+  return db.write((tx) => saveSale(tx, actor, settings, ready));
+}
+
+type ReadySale = Awaited<ReturnType<typeof prepareSale>>;
+
+/** Checks everything that does not need the database to stand still. */
+export async function prepareSale(db: Pick<SqlDriver, 'get'>, actor: Actor, settings: Settings, input: CheckoutInput) {
   const { lines, payment, orderType, table } = input;
   if (!lines.length) throw new Error('The cart is empty.');
   if ((orderType === 'dine_in') !== !!table && settings.table_management_enabled === '1' && orderType) {
     throw new Error('Choose a table.');
   }
-  const mayDiscount = can(actor, 'can_apply_bill_discount');
+  const mayDiscount = can(actor, 'can_apply_bill_discount') || can(input.approvedBy ?? null, 'can_apply_bill_discount');
   if (!mayDiscount && (input.billDiscount?.value || input.waiveCharge)) throw new Error('You are not allowed to change the bill total.');
   if (input.billDiscount && !(input.billDiscount.value >= 0)) throw new Error('Enter a valid discount.');
   const charge = input.waiveCharge ? null : chargeFor(settings, orderType);
@@ -70,49 +80,52 @@ export async function checkout(db: Database, actor: Actor, settings: Settings, i
   const name = input.customer.name.trim();
   const phone = input.customer.phone.trim();
   if (payment.method === 'credit' && !name) throw new Error('Enter the customer name for a credit sale.');
+  return { input, charge, promo, points, totals, paid, name, phone };
+}
 
-  return db.write(async (tx) => {
-    const shift = await requireShift(tx, actor.id);
-    const customerId = name ? await findOrAddCustomer(tx, name, phone) : null;
-    const invoice = await nextInvoiceNumber(tx, settings.invoice_prefix);
-    const saleUuid = randomUUID();
-    const { lastInsertRowId: saleId } = await tx.run(
-      `INSERT INTO sales (invoice_number, user_id, shift_id, total_amount, tax_amount, discount_amount, payment_method,
-         payment_received, balance, payment_notes, customer_name, customer_phone, customer_id, table_id, table_number,
-         service_charge_amount, delivery_charge_amount, takeaway_charge_amount, is_delivery, order_number, uuid, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [invoice, actor.id, shift.id, totals.total, totals.tax, totals.discount, payment.method, paid.received, paid.balance, paid.notes,
-        name || WALK_IN, phone, customerId, table?.id ?? null, table?.number ?? null,
-        ...(['service', 'delivery', 'takeaway'] as const).map((kind) => (charge?.kind === kind ? totals.charge : 0)),
-        orderType === 'delivery' ? 1 : 0, orderType === 'dine_in' ? null : input.orderNumber, saleUuid, utcNow()],
+export async function saveSale(tx: SqlDriver, actor: Actor, settings: Settings, ready: ReadySale): Promise<number> {
+  const { input, charge, promo, points, totals, paid, name, phone } = ready;
+  const { lines, payment, orderType, table } = input;
+  const shift = await requireShift(tx, actor.id);
+  const customerId = name ? await findOrAddCustomer(tx, name, phone) : null;
+  const invoice = await nextInvoiceNumber(tx, settings.invoice_prefix);
+  const saleUuid = randomUUID();
+  const { lastInsertRowId: saleId } = await tx.run(
+    `INSERT INTO sales (invoice_number, user_id, shift_id, total_amount, tax_amount, discount_amount, payment_method,
+       payment_received, balance, payment_notes, customer_name, customer_phone, customer_id, table_id, table_number,
+       service_charge_amount, delivery_charge_amount, takeaway_charge_amount, is_delivery, order_number, uuid, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [invoice, actor.id, shift.id, totals.total, totals.tax, totals.discount, payment.method, paid.received, paid.balance, paid.notes,
+      name || WALK_IN, phone, customerId, table?.id ?? null, table?.number ?? null,
+      ...(['service', 'delivery', 'takeaway'] as const).map((kind) => (charge?.kind === kind ? totals.charge : 0)),
+      orderType === 'delivery' ? 1 : 0, orderType === 'dine_in' ? null : input.orderNumber, saleUuid, utcNow()],
+  );
+
+  for (const line of lines) await saveLine(tx, actor, saleId, invoice, line);
+  for (const [method, amount] of paid.parts) {
+    await tx.run('INSERT INTO sale_payments (sale_id, payment_method, amount, uuid, updated_at) VALUES (?, ?, ?, ?, ?)', [
+      saleId, method, amount, randomUUID(), utcNow(),
+    ]);
+  }
+  await postSale(tx, paid.parts, { invoice, uuid: saleUuid, userId: actor.id });
+  if (payment.method === 'credit') {
+    await tx.run(
+      `INSERT INTO credit_bills (sale_id, customer_id, customer_name, customer_phone, total_amount, paid_amount,
+         remaining_amount, status, uuid, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', ?, ?)`,
+      [saleId, customerId, name, phone, totals.total, totals.total, randomUUID(), utcNow()],
     );
-
-    for (const line of lines) await saveLine(tx, actor, saleId, invoice, line);
-    for (const [method, amount] of paid.parts) {
-      await tx.run('INSERT INTO sale_payments (sale_id, payment_method, amount, uuid, updated_at) VALUES (?, ?, ?, ?, ?)', [
-        saleId, method, amount, randomUUID(), utcNow(),
-      ]);
-    }
-    await postSale(tx, paid.parts, { invoice, uuid: saleUuid, userId: actor.id });
-    if (payment.method === 'credit') {
-      await tx.run(
-        `INSERT INTO credit_bills (sale_id, customer_id, customer_name, customer_phone, total_amount, paid_amount,
-           remaining_amount, status, uuid, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', ?, ?)`,
-        [saleId, customerId, name, phone, totals.total, totals.total, randomUUID(), utcNow()],
-      );
-    }
-    if (promo) await usePromo(tx, promo.id);
-    if (customerId) {
-      await applyPoints(tx, settings, { id: saleId, invoice, customerId, total: totals.total, isCredit: payment.method === 'credit' }, points);
-    }
-    if (table) {
-      const order = await tx.get<{ id: number }>("SELECT id FROM table_orders WHERE table_id = ? AND status = 'open'", [table.id]);
-      if (!order) throw new Error('This table was already billed.');
-      await closeOrder(tx, order.id, 'billed', saleId);
-    }
-    await logAction(tx, actor, 'SALE', { type: 'sale', id: invoice, details: `Total ${totals.total}, ${payment.method}, ${name || WALK_IN}${promo ? `, promo ${input.promoCode!.trim().toUpperCase()}` : ''}` });
-    return saleId;
-  });
+  }
+  if (promo) await countPromoUse(tx, promo.id);
+  if (customerId) {
+    await applyPoints(tx, settings, { id: saleId, invoice, customerId, total: totals.total, isCredit: payment.method === 'credit' }, points);
+  }
+  if (table) {
+    const order = await tx.get<{ id: number }>("SELECT id FROM table_orders WHERE table_id = ? AND status = 'open'", [table.id]);
+    if (!order) throw new Error('This table was already billed.');
+    await closeOrder(tx, order.id, 'billed', saleId);
+  }
+  await logAction(tx, actor, 'SALE', { type: 'sale', id: invoice, details: `Total ${totals.total}, ${payment.method}, ${name || WALK_IN}${promo ? `, promo ${input.promoCode!.trim().toUpperCase()}` : ''}${input.approvedBy ? `, discount approved by ${input.approvedBy.username}` : ''}` });
+  return saleId;
 }
 
 async function saveLine(tx: SqlDriver, actor: Actor, saleId: number, invoice: string, line: CartLine) {
@@ -283,7 +296,7 @@ export interface SaleRow {
   refunded: number;
 }
 /** Dates as YYYY-MM-DD, both included. */
-export interface SalesFilter { from: string; to: string; search: string }
+export interface SalesFilter { from: string; to: string; search: string; cashierId?: number | null }
 
 /**
  * Bills and their totals for a period. People who may not see reports get only their own bills,
@@ -292,7 +305,7 @@ export interface SalesFilter { from: string; to: string; search: string }
 export async function listSales(db: Database, actor: Actor, filter: SalesFilter, limit = 50) {
   const search = filter.search.trim();
   const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
-  const own = can(actor, 'can_view_reports') ? null : actor.id;
+  const own = can(actor, 'can_view_reports') ? filter.cashierId ?? null : actor.id;
   const where = `s.deleted = 0 AND (s.invoice_number = ?4 COLLATE NOCASE OR (
       (?1 IS NULL OR s.user_id = ?1) AND s.sale_date >= ?2 AND s.sale_date < date(?3, '+1 day')
       AND (s.invoice_number LIKE ?5 ESCAPE '\\' OR s.customer_name LIKE ?5 ESCAPE '\\' OR s.customer_phone LIKE ?5 ESCAPE '\\')))`;
@@ -310,3 +323,12 @@ export async function listSales(db: Database, actor: Actor, filter: SalesFilter,
   ]);
   return { rows, totals: totals! };
 }
+
+export const listCashiers = (db: Database) =>
+  db.all<{ id: number; name: string }>(
+    `SELECT id, COALESCE(NULLIF(full_name, ''), username) AS name FROM users WHERE id IN (SELECT DISTINCT user_id FROM sales WHERE deleted = 0) ORDER BY name COLLATE NOCASE`,
+  );
+
+/** The bill with exactly this number, as typed or scanned from its barcode. */
+export const findSaleId = async (db: Database, invoice: string) =>
+  (await db.get<{ id: number }>('SELECT id FROM sales WHERE invoice_number = ? COLLATE NOCASE AND deleted = 0', [invoice.trim()]))?.id ?? null;

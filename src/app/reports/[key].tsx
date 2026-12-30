@@ -1,6 +1,6 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reportHtml } from '@/services/receipt';
 import { formatCell, getReport, isReportKey, REPORTS, reportCsv, type Cell, type ReportKey, type Table } from '@/services/reports';
@@ -9,6 +9,8 @@ import { useReady, useUser } from '@/stores/app';
 import { Button, Message, Screen, useAction } from '@/ui/components';
 import { dayFromToday } from '@/ui/dates';
 import { printHtml, shareA4, shareCsv } from '@/ui/print';
+import { Text } from '@/ui/Text';
+import { Bars } from '@/ui/Bars';
 import { colors, space } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 import { usePeriod } from '@/ui/usePeriod';
@@ -18,7 +20,7 @@ export default function ReportScreen() {
   return isReportKey(key) ? <Report reportKey={key} /> : <Screen><Message text="This report does not exist." /></Screen>;
 }
 
-type Item = { table: Table } & ({ kind: 'title' } | { kind: 'empty' } | { kind: 'row'; cells: Cell[] } | { kind: 'total'; cells: Cell[] });
+type Item = { table: Table } & ({ kind: 'title' } | { kind: 'bars' } | { kind: 'empty' } | { kind: 'row'; cells: Cell[] } | { kind: 'total'; cells: Cell[] });
 
 function Report({ reportKey }: { reportKey: ReportKey }) {
   const { title, dated } = REPORTS[reportKey];
@@ -32,6 +34,7 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   const { busy, error: shareError, run } = useAction();
   const items = useMemo(() => (data?.tables ?? []).flatMap((table): Item[] => [
     { kind: 'title', table },
+    ...(table.chart && table.rows.length > 1 ? [{ kind: 'bars', table } as Item] : []),
     ...(table.rows.length ? table.rows.map((cells): Item => ({ kind: 'row', table, cells })) : [{ kind: 'empty', table } as Item]),
     ...(table.total && table.rows.length ? [{ kind: 'total', table, cells: table.total } as Item] : []),
   ]), [data]);
@@ -75,6 +78,7 @@ function ReportItem({ item, settings }: { item: Item; settings: Settings }) {
       </View>
     );
   }
+  if (item.kind === 'bars') return <Bars table={table} at={table.chart!} settings={settings} />;
   if (item.kind === 'empty') return <Text style={styles.small}>{table.empty ?? 'Nothing in these days.'}</Text>;
   const { cells } = item;
   const style = item.kind === 'total' ? styles.strong : styles.text;

@@ -5,7 +5,7 @@ import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import { hashPassword, verifyPassword } from './passwords';
 import {
-  can, defaultPermissions, PERMISSION_KEYS, type Actor, type Permissions, type Role,
+  can, defaultPermissions, PERMISSION_KEYS, type Actor, type PermissionKey, type Permissions, type Role,
 } from './permissions';
 import { utcNow } from './time';
 
@@ -51,21 +51,65 @@ export async function getPermissions(db: Pick<SqlDriver, 'all'>, userId: number,
 
 /** Returns the signed-in user, or null when the username or password is wrong or the user is disabled. */
 export async function login(db: Database, username: string, password: string): Promise<Actor | null> {
+  const actor = await checkLogin(db, username, password);
+  if (!actor) {
+    await logAction(db, { id: null, username: username.trim() }, 'LOGIN_FAILED');
+    return null;
+  }
+  await db.write(async (tx) => {
+    await tx.run("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?", [actor.id]);
+    await logAction(tx, actor, 'LOGIN', { type: 'user', id: actor.id });
+  });
+  return actor;
+}
+
+async function checkLogin(db: Database, username: string, password: string): Promise<Actor | null> {
   const row = await db.get<{ id: number; username: string; password: string; role: Role }>(
     `SELECT id, username, password, role FROM users
      WHERE username = ? COLLATE NOCASE AND is_active = 1 AND deleted = 0`,
     [username.trim()],
   );
-  if (!row || !(await verifyPassword(password, row.password))) {
-    await logAction(db, { id: null, username: username.trim() }, 'LOGIN_FAILED');
-    return null;
-  }
-  const permissions = await getPermissions(db, row.id, row.role);
-  await db.write(async (tx) => {
-    await tx.run("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?", [row.id]);
-    await logAction(tx, row, 'LOGIN', { type: 'user', id: row.id });
+  if (!row || !(await verifyPassword(password, row.password))) return null;
+  return { id: row.id, username: row.username, role: row.role, permissions: await getPermissions(db, row.id, row.role) };
+}
+
+const MAX_WRONG = 5;
+const LOCK_MS = 30_000;
+let wrong = 0;
+let lockedUntil = 0;
+
+/** Someone else allows one thing the signed-in person may not do. Every try is written to the audit log. */
+export async function approve(db: Database, username: string, password: string, permission: PermissionKey, reason: string): Promise<Actor> {
+  if (!username.trim() || !password) throw new Error('Enter both username and password.');
+  const wait = Math.ceil((lockedUntil - Date.now()) / 1000);
+  if (wait > 0) throw new Error(`Too many wrong tries. Wait ${wait} seconds.`);
+  const actor = await checkLogin(db, username, password);
+  const allowed = !!actor && can(actor, permission);
+  await logAction(db, actor ?? { id: null, username: username.trim() }, allowed ? 'manager_override_approved' : 'manager_override_denied', {
+    type: 'permission', id: permission, details: `${reason}${allowed ? '' : actor ? ': not allowed to approve this' : ': wrong password'}`,
   });
-  return { id: row.id, username: row.username, role: row.role, permissions };
+  if (!actor) {
+    wrong += 1;
+    if (wrong % MAX_WRONG === 0) lockedUntil = Date.now() + LOCK_MS;
+    throw new Error('Invalid username or password.');
+  }
+  wrong = 0;
+  if (!allowed) throw new Error(`${actor.username} is not allowed to approve this.`);
+  return actor;
+}
+
+/** For a forgotten password, after the shop's license account was checked online. */
+export async function resetPassword(db: Database, username: string, password: string): Promise<void> {
+  checkPassword(password);
+  const hash = await hashPassword(password);
+  await db.write(async (tx) => {
+    const user = await tx.get<{ id: number; username: string; is_active: number }>(
+      'SELECT id, username, is_active FROM users WHERE username = ? COLLATE NOCASE AND deleted = 0', [username.trim()]);
+    if (!user) throw new Error('There is no user with this username.');
+    if (!user.is_active) throw new Error('This user is turned off. Sign in as an admin to turn it on.');
+    await tx.run('UPDATE users SET password = ?, updated_at = ? WHERE id = ?', [hash, utcNow(), user.id]);
+    await logAction(tx, { id: null, username: 'license owner' }, 'PASSWORD_RESET', { type: 'user', id: user.id, details: user.username });
+  });
 }
 
 /** First run only: creates the owner's login and the shop details together. */

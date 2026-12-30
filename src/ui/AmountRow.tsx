@@ -1,6 +1,7 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { formatMoney } from '@/services/money';
 import { useReady } from '@/stores/app';
+import { Text } from './Text';
 import { colors } from './theme';
 
 export function AmountRow({ label, amount, strong }: { label: string; amount: number; strong?: boolean }) {

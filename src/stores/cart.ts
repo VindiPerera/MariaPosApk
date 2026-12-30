@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   addToCart, getPriceTiers, getSellable, type Amount, type CartLine, type OrderType, type Sellable,
 } from '@/services/cart';
+import type { Actor } from '@/services/permissions';
 import { loadTableLines, saveTableOrder } from '@/services/tableOrders';
 import { useApp } from './app';
 
@@ -15,6 +16,8 @@ interface Order {
   billDiscount: Amount | null;
   waiveCharge: boolean;
   customer: { name: string; phone: string };
+  /** A manager who allowed discounts on this bill. */
+  approvedBy: Actor | null;
 }
 
 interface CartStore extends Order {
@@ -33,7 +36,7 @@ interface CartStore extends Order {
 
 const EMPTY: Order = {
   lines: [], orderType: 'takeaway', table: null, orderNumber: null, wholesale: false, billDiscount: null, waiveCharge: false,
-  customer: { name: '', phone: '' },
+  customer: { name: '', phone: '' }, approvedBy: null,
 };
 
 const session = () => {

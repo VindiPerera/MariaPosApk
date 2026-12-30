@@ -2,12 +2,14 @@ import type { Database } from '@/db/database';
 import type { SqlValue } from '@/db/types';
 import { ENTRY_TYPES, type EntryType } from './bank';
 import { CHEQUE_STATUS, refreshCheques, type ChequeStatus } from './cheques';
+import { listDebtors } from './customers';
 import { POSTED } from './expenses';
 import { formatMoney } from './money';
 import { formatQuantity } from './numbers';
 import { can, type Actor } from './permissions';
 import { PAYMENT_LABELS, type PaymentMethod } from './sales';
 import type { Settings } from './settings';
+import { getShiftSummary } from './shifts';
 import { toMoney } from './settlement';
 
 export interface Period { from: string; to: string }
@@ -16,7 +18,7 @@ export type CellKind = 'text' | 'money' | 'number';
 export interface Column { label: string; kind: CellKind }
 export type Cell = string | number | null;
 /** One table of a report. The same shape is shown on screen, printed and saved as CSV. */
-export interface Table { title: string; note?: string; columns: Column[]; rows: Cell[][]; total?: Cell[]; empty?: string }
+export interface Table { title: string; note?: string; columns: Column[]; rows: Cell[][]; total?: Cell[]; empty?: string; /** Draws this column as bars. */ chart?: number }
 
 const text = (label: string): Column => ({ label, kind: 'text' });
 const money = (label: string): Column => ({ label, kind: 'money' });
@@ -24,7 +26,11 @@ const number = (label: string): Column => ({ label, kind: 'number' });
 const sum = (rows: Cell[][], at: number) => toMoney(rows.reduce((total, r) => total + Number(r[at] ?? 0), 0));
 
 export const REPORTS = {
+  today: { title: 'Today', subtitle: 'How the shop is doing now', icon: 'speedometer-outline', dated: false },
   sales: { title: 'Sales', subtitle: 'Totals, payments, days and cashiers', icon: 'cart-outline', dated: true },
+  cashiers: { title: 'Cashiers', subtitle: 'Sales, returns and payments of each person', icon: 'people-circle-outline', dated: true },
+  shifts: { title: 'Shifts', subtitle: 'Sales and cash short or extra of each shift', icon: 'swap-horizontal-outline', dated: true },
+  owed: { title: 'Money owed', subtitle: 'Who owes you, and what you owe suppliers', icon: 'hourglass-outline', dated: false },
   profit: { title: 'Profit and loss', subtitle: 'Sales, cost, expenses and what is left', icon: 'trending-up-outline', dated: true },
   products: { title: 'Products sold', subtitle: 'Quantity, sales and profit of each product', icon: 'cube-outline', dated: true },
   customers: { title: 'Customers', subtitle: 'Who bought the most', icon: 'people-outline', dated: true },
@@ -81,10 +87,93 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
         ...(t.charges ? [['Service, delivery and takeaway charges, included', t.charges]] : []),
         ['Tax included', t.tax], ['Discounts given', t.discount], ['Average bill', t.bills ? t.total / t.bills : 0],
       ], total: ['Net sales', toMoney(t.total - r.total)] },
-      { title: 'How bills were paid', columns: [text('Method'), number('Bills'), money('Amount')], rows: payments.map((x) => [method(x.method), x.bills, x.total]) },
-      { title: 'Each day', columns: [text('Day'), number('Bills'), money('Sales'), money('Returns'), money('Net')],
+      { title: 'How bills were paid', chart: 2, columns: [text('Method'), number('Bills'), money('Amount')], rows: payments.map((x) => [method(x.method), x.bills, x.total]) },
+      { title: 'Each day', chart: 4, columns: [text('Day'), number('Bills'), money('Sales'), money('Returns'), money('Net')],
         rows: days.map((d) => [d.day, d.bills, d.total, -d.returned, toMoney(d.total - d.returned)]) },
       { title: 'Each cashier', columns: [text('Cashier'), number('Bills'), money('Sales')], rows: cashiers.map((c) => [c.name, c.bills, c.total]) },
+    ];
+  },
+
+  async today(db) {
+    const { day, week } = (await db.get<{ day: string; week: string }>("SELECT date('now', 'localtime') AS day, date('now', 'localtime', '-6 days') AS week"))!;
+    const [sums, stock, days, best] = await Promise.all([
+      db.get<{ bills: number; sales: number; returns: number; expenses: number }>(
+        `SELECT (SELECT COUNT(*) FROM sales WHERE deleted = 0 AND ${during('sale_date')}) AS bills,
+           (SELECT COALESCE(SUM(total_amount), 0) FROM sales WHERE deleted = 0 AND ${during('sale_date')}) AS sales,
+           (SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')}) AS returns,
+           (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE ${POSTED} AND ${during('e.expense_date')}) AS expenses`, [day, day]),
+      db.get<{ products: number; low: number; users: number }>(
+        `SELECT (SELECT COUNT(*) FROM products WHERE is_active = 1 AND deleted = 0 AND parent_id IS NULL) AS products,
+           (SELECT COUNT(*) FROM products WHERE stock_quantity <= min_stock_level AND is_active = 1 AND deleted = 0 AND is_unlimited = 0 AND COALESCE(has_variants, 0) = 0) AS low,
+           (SELECT COUNT(*) FROM users WHERE is_active = 1 AND deleted = 0) AS users`),
+      db.all<{ day: string; bills: number; total: number }>(
+        `SELECT date(sale_date) AS day, COUNT(*) AS bills, SUM(total_amount) AS total FROM sales WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1 ORDER BY 1 DESC`, [week, day]),
+      db.all<{ name: string; quantity: number; sales: number }>(
+        `SELECT p.name, SUM(i.quantity) AS quantity, SUM(i.subtotal) AS sales FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
+         WHERE s.deleted = 0 AND i.deleted = 0 AND ${during('s.sale_date')} GROUP BY p.id ORDER BY sales DESC LIMIT 10`, [day, day]),
+    ]);
+    const s = sums!;
+    return [
+      { title: 'Today', columns: [text(''), money('Amount')], rows: [[`Sales (${s.bills} bills)`, s.sales], ['Returns', -s.returns], ['Expenses', -s.expenses]],
+        total: ['Left', toMoney(s.sales - s.returns - s.expenses)] },
+      { title: 'Last 7 days', chart: 2, columns: [text('Day'), number('Bills'), money('Sales')], rows: days.map((d) => [d.day, d.bills, d.total]), empty: 'No sales yet.' },
+      { title: 'Best products today', chart: 2, columns: [text('Product'), number('Quantity'), money('Sales')], rows: best.map((b) => [b.name, b.quantity, toMoney(b.sales)]), empty: 'No sales yet.' },
+      { title: 'Shop', columns: [text(''), number('Count')], rows: [['Products', stock!.products], ['Low on stock', stock!.low], ['Users', stock!.users]] },
+    ];
+  },
+
+  async cashiers(db, { from, to }) {
+    const rows = await db.all<{ name: string; bills: number; sales: number; discount: number; returns: number; cash: number; card: number; transfer: number; cheque: number; credit: number }>(
+      `WITH paid AS (SELECT s.user_id, p.payment_method AS method, SUM(p.amount) AS amount FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+           WHERE s.deleted = 0 AND ${during('s.sale_date')} GROUP BY 1, 2),
+         sold AS (SELECT user_id, COUNT(*) AS bills, SUM(total_amount) AS sales, SUM(COALESCE(discount_amount, 0)) AS discount FROM sales WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1),
+         back AS (SELECT user_id, SUM(total_refund_amount) AS returns FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')} GROUP BY 1)
+       SELECT COALESCE(NULLIF(u.full_name, ''), u.username) AS name, COALESCE(sold.bills, 0) AS bills, COALESCE(sold.sales, 0) AS sales, COALESCE(sold.discount, 0) AS discount,
+         COALESCE(back.returns, 0) AS returns, ${[['cash', 'cash'], ['card', 'card'], ['bank_transfer', 'transfer'], ['cheque', 'cheque'], ['credit', 'credit']].map(([m, name]) =>
+           `COALESCE((SELECT amount FROM paid WHERE user_id = u.id AND method = '${m}'), 0) AS ${name}`).join(', ')}
+       FROM users u LEFT JOIN sold ON sold.user_id = u.id LEFT JOIN back ON back.user_id = u.id
+       WHERE sold.user_id IS NOT NULL OR back.user_id IS NOT NULL ORDER BY sales DESC`, [from, to],
+    );
+    const items = rows.map((r) => [r.name, r.bills, toMoney(r.discount), -toMoney(r.returns), toMoney(r.sales)]);
+    const ways = rows.map((r) => [r.name, toMoney(r.cash), toMoney(r.card), toMoney(r.transfer), toMoney(r.cheque), toMoney(r.credit)]);
+    return [
+      { title: 'Cashiers', chart: 4, columns: [text('Cashier'), number('Bills'), money('Discounts'), money('Returns taken'), money('Sales')], rows: items,
+        total: ['Total', null, sum(items, 2), sum(items, 3), sum(items, 4)] },
+      { title: 'How they were paid', columns: [text('Cashier'), money('Cash'), money('Card'), money('Bank transfer'), money('Cheque'), money('Credit')], rows: ways },
+    ];
+  },
+
+  async shifts(db, { from, to }) {
+    const ids = await db.all<{ id: number }>(`SELECT id FROM shifts WHERE deleted = 0 AND status = 'closed' AND ${during('start_time')} ORDER BY id DESC`, [from, to]);
+    const shifts = [];
+    for (const { id } of ids) shifts.push(await getShiftSummary(db, id));
+    const people = new Map<string, [number, number, number]>();
+    for (const s of shifts) {
+      const p = people.get(s.cashier) ?? [0, 0, 0];
+      people.set(s.cashier, [p[0] + 1, p[1] + s.net_sales, p[2] + (s.difference ?? 0)]);
+    }
+    return [
+      { title: 'Cashiers', note: 'Below 0 is cash that was short.', columns: [text('Cashier'), number('Shifts'), money('Net sales'), money('Short or extra')],
+        rows: [...people].map(([name, [count, sales, difference]]) => [name, count, toMoney(sales), toMoney(difference)]), empty: 'No shift ended in these days.' },
+      { title: 'Every shift', columns: [text('Shift'), text('Cashier'), text('End'), money('Net sales'), money('Cash expected'), money('Cash counted'), money('Short or extra')],
+        rows: shifts.map((s) => [s.start_time.slice(0, 16), s.cashier, (s.end_time ?? '').slice(0, 16), s.net_sales, s.expected_cash, s.counted, s.difference]) },
+    ];
+  },
+
+  async owed(db) {
+    const [customers, suppliers] = await Promise.all([
+      listDebtors(db),
+      db.all<{ name: string; phone: string; bills: number; total: number; paid: number; owed: number }>(
+        `SELECT s.name, COALESCE(s.phone, '') AS phone, COUNT(*) AS bills, SUM(b.total_amount) AS total, SUM(b.paid_amount) AS paid, SUM(b.remaining_amount) AS owed
+         FROM supplier_credit_bills b JOIN suppliers s ON s.id = b.supplier_id WHERE b.deleted = 0 AND b.remaining_amount > 0 GROUP BY s.id ORDER BY owed DESC`),
+    ]);
+    const theirs = customers.map((c) => [c.name, c.phone ?? '', c.bills, c.since.slice(0, 10), toMoney(c.owed)]);
+    const yours = suppliers.map((s) => [s.name, s.phone, s.bills, toMoney(s.total), toMoney(s.paid), toMoney(s.owed)]);
+    return [
+      { title: 'Customers owe you', columns: [text('Customer'), text('Phone'), number('Bills'), text('Since'), money('Owes')], rows: theirs,
+        total: ['Total', null, null, null, sum(theirs, 4)], empty: 'Nobody owes you money.' },
+      { title: 'You owe suppliers', columns: [text('Supplier'), text('Phone'), number('Deliveries'), money('Total'), money('Paid'), money('You owe')], rows: yours,
+        total: ['Total', null, null, sum(yours, 3), sum(yours, 4), sum(yours, 5)], empty: 'You owe nothing.' },
     ];
   },
 
@@ -120,7 +209,7 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     const byCategory = [...groups].map(([name, [quantity, sales, cost]]) => [name, quantity, toMoney(sales), toMoney(sales - cost)]).sort((a, b) => Number(b[2]) - Number(a[2]));
     const items = rows.map((r) => [r.name, r.quantity, toMoney(r.sales), toMoney(r.cost), toMoney(r.sales - r.cost)]);
     return [
-      { title: 'Categories', columns: [text('Category'), number('Quantity'), money('Sales'), money('Profit')], rows: byCategory },
+      { title: 'Categories', chart: 2, columns: [text('Category'), number('Quantity'), money('Sales'), money('Profit')], rows: byCategory },
       { title: 'Products', note: 'After returns and item discounts, without tax. Discounts on a whole bill are not taken off here.',
         columns: [text('Product'), number('Quantity'), money('Sales'), money('Cost'), money('Profit')], rows: items,
         total: ['Total', null, sum(items, 2), sum(items, 3), sum(items, 4)] },
@@ -163,7 +252,7 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
          LEFT JOIN expense_categories c ON c.id = e.category_id WHERE ${POSTED} AND ${during('e.expense_date')} ORDER BY e.expense_date DESC, e.id DESC`, [period.from, period.to],
     );
     return [
-      { title: 'Categories', columns: [text('Category'), money('Amount')], rows, total: ['Total', sum(rows, 1)] },
+      { title: 'Categories', chart: 1, columns: [text('Category'), money('Amount')], rows, total: ['Total', sum(rows, 1)] },
       { title: 'Every expense', columns: [text('Expense'), text('Day'), text('Category'), money('Amount')], rows: list.map((e) => [e.name, e.day, e.category, e.amount]) },
     ];
   },

@@ -10,9 +10,10 @@ const WIDTHS = ('212222 222122 222221 121223 121322 131222 122213 122312 132212 
   + '411311 113141 114131 311141 411131 211412 211214 211232 2331112').split(' ');
 
 /** Widths of bar, space, bar, … in units of the thinnest bar. The same barcode type as the desktop's labels. */
-export function code128(value: string): number[] {
+export function code128(value: string, { compact = false } = {}): number[] {
   if (!value || !/^[\x20-\x7e]+$/.test(value)) throw new Error('This barcode has letters that cannot be printed.');
   const digits = /^\d+$/.test(value) && value.length >= 4;
+  if (compact) return widths(compactCodes(value));
   const codes = [digits && value.length % 2 === 0 ? 105 : 104];
   let rest = value;
   if (digits) {
@@ -23,8 +24,24 @@ export function code128(value: string): number[] {
     }
     for (let i = 0; i < rest.length; i += 2) codes.push(Number(rest.slice(i, i + 2)));
   } else for (const c of rest) codes.push(c.charCodeAt(0) - 32);
-  codes.push(codes.reduce((sum, code, i) => sum + code * Math.max(i, 1), 0) % 103, 106);
-  return codes.flatMap((code) => [...WIDTHS[code]].map(Number));
+  return widths(codes);
+}
+
+function widths(codes: number[]): number[] {
+  const check = codes.reduce((sum, code, i) => sum + code * Math.max(i, 1), 0) % 103;
+  return [...codes, check, 106].flatMap((code) => [...WIDTHS[code]].map(Number));
+}
+
+/** Changes to two digits per code wherever a long number starts, so a bill number fits on narrow paper. */
+function compactCodes(value: string): number[] {
+  const codes = [104];
+  for (const [part] of value.matchAll(/(?:\d\d){2,}|[^]/g)) {
+    if (part.length === 1) codes.push(part.charCodeAt(0) - 32);
+    else codes.push(99, ...part.match(/../g)!.map(Number), 100);
+  }
+  // Nothing follows the last number, so it does not need to change back
+  if (codes[codes.length - 1] === 100 && /\d{4}$/.test(value)) codes.pop();
+  return codes;
 }
 
 function barcodeSvg(value: string): string {

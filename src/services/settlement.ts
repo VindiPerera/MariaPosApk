@@ -14,6 +14,16 @@ export const isDay = (text: string) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
 };
 
+export interface SettlePart { method: SettleMethod; amount: number }
+
+/** One way to pay, or the parts of a split payment. */
+export function settleParts(input: { amount: number; method: SettleMethod; split?: SettlePart[] }): SettlePart[] {
+  if (!input.split) return [{ method: input.method, amount: input.amount }];
+  const parts = input.split.filter((p) => p.amount !== 0);
+  if (!parts.length || parts.some((p) => !(p.amount > 0))) throw new Error('Enter the amounts of the split payment.');
+  return parts;
+}
+
 /** Shares one payment over several bills, in the order given. */
 export function allocate(bills: { id: number; remaining: number }[], amount: number): { id: number; amount: number }[] {
   const owed = toMoney(bills.reduce((sum, b) => sum + b.remaining, 0));

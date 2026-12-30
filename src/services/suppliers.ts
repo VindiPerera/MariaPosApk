@@ -3,7 +3,7 @@ import type { Database } from '@/db/database';
 import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import type { Actor } from './permissions';
-import { allocate, isDay, settleSql, takeFromDrawer, toMoney, type SettleMethod } from './settlement';
+import { allocate, isDay, settleSql, takeFromDrawer, toMoney, type SettleMethod, settleParts, type SettlePart } from './settlement';
 import { getOpenShift } from './shifts';
 import { changeStock, requireInventory, requireWholeQuantity } from './stock';
 import { utcNow } from './time';
@@ -162,27 +162,31 @@ async function nextGrn(tx: SqlDriver): Promise<string> {
 }
 
 /** Pays what is owed to a supplier, oldest delivery first. */
-export async function paySupplier(db: Database, actor: Actor, supplierId: number, payment: SupplierPayment): Promise<void> {
+export async function paySupplier(db: Database, actor: Actor, supplierId: number, payment: SupplierPayment & { split?: SettlePart[] }): Promise<void> {
   requireInventory(actor);
-  checkPayment(payment);
+  const parts = settleParts(payment);
+  for (const { method } of parts) checkPayment({ ...payment, method });
   await db.write(async (tx) => {
     const supplier = await getSupplier(tx, supplierId);
     if (!supplier) throw new Error('This supplier no longer exists.');
-    const bills = await tx.all<{ id: number; remaining: number }>(
-      `SELECT id, remaining_amount AS remaining FROM supplier_credit_bills
-       WHERE supplier_id = ? AND deleted = 0 AND remaining_amount > 0 ORDER BY created_at, id`, [supplierId],
-    );
     const shift = await getOpenShift(tx, actor.id);
-    const notes = [payment.method === 'cheque' ? `Cheque date: ${payment.chequeDate}` : '', payment.notes.trim()].filter(Boolean).join(' | ');
-    for (const { id, amount } of allocate(bills, payment.amount)) {
-      await tx.run(
-        `INSERT INTO supplier_credit_payments (credit_bill_id, amount, payment_method, user_id, notes, uuid, updated_at, shift_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [id, amount, payment.method, actor.id, notes, randomUUID(), utcNow(), shift?.id ?? null],
+    for (const { method, amount: paid } of parts) {
+      // Read again for each part, because the part before it paid some of these bills
+      const bills = await tx.all<{ id: number; remaining: number }>(
+        `SELECT id, remaining_amount AS remaining FROM supplier_credit_bills
+         WHERE supplier_id = ? AND deleted = 0 AND remaining_amount > 0 ORDER BY created_at, id`, [supplierId],
       );
-      await tx.run(settleSql('supplier_credit_bills'), [amount, utcNow(), id]);
+      const notes = [method === 'cheque' ? `Cheque date: ${payment.chequeDate}` : '', payment.notes.trim()].filter(Boolean).join(' | ');
+      for (const { id, amount } of allocate(bills, paid)) {
+        await tx.run(
+          `INSERT INTO supplier_credit_payments (credit_bill_id, amount, payment_method, user_id, notes, uuid, updated_at, shift_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [id, amount, method, actor.id, notes, randomUUID(), utcNow(), shift?.id ?? null],
+        );
+        await tx.run(settleSql('supplier_credit_bills'), [amount, utcNow(), id]);
+      }
+      if (method === 'cash' && payment.fromDrawer) await takeFromDrawer(tx, actor, paid, supplier.name);
     }
-    if (payment.method === 'cash' && payment.fromDrawer) await takeFromDrawer(tx, actor, payment.amount, supplier.name);
-    await logAction(tx, actor, 'SUPPLIER_PAYMENT', { type: 'supplier', id: supplierId, details: `${supplier.name}: ${payment.amount} ${payment.method}` });
+    await logAction(tx, actor, 'SUPPLIER_PAYMENT', { type: 'supplier', id: supplierId, details: `${supplier.name}: ${parts.map((p) => `${p.amount} ${p.method}`).join(', ')}` });
   });
 }
 

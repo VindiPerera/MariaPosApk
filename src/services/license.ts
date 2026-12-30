@@ -74,6 +74,17 @@ export async function getCloudUrl(db: Database): Promise<string> {
   return row?.value || DEFAULT_CLOUD_URL;
 }
 
+/** The license account of this shop, or '' on a free trial. */
+export const getOwnerName = async (db: Database) =>
+  (await db.get<{ username: string }>('SELECT username FROM active_license WHERE is_active = 1 ORDER BY id DESC LIMIT 1'))?.username ?? '';
+
+/** Proves that the shop's owner is here. It signs in again, so the license on this phone stays valid too. */
+export async function verifyOwner(db: Database, password: string): Promise<void> {
+  const owner = await getOwnerName(db);
+  if (!owner) throw new Error('This phone is not signed in with a license account.');
+  await activateLicense(db, owner, password, await getCloudUrl(db));
+}
+
 /** Signs in with the shop's license account and saves the result for offline use. */
 export async function activateLicense(
   db: Database, username: string, password: string, serverUrl: string,

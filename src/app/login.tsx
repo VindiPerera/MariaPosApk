@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { login } from '@/services/users';
 import { useApp, useReady } from '@/stores/app';
@@ -41,6 +42,7 @@ export default function LoginScreen() {
         />
         <Message text={error} />
         <Button title="Sign in" onPress={submit} busy={busy} />
+        <Button title="Forgot password?" variant="secondary" onPress={() => router.push('/forgot')} disabled={busy} />
       </Card>
       {license.kind === 'trial' ? <Message kind="info" text={`Free trial: ${license.daysRemaining} day(s) left.`} /> : null}
     </Screen>

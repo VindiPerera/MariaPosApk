@@ -113,7 +113,7 @@ export async function findPromo(db: Pick<SqlDriver, 'get'>, code: string): Promi
 }
 
 /** Counts one use. Checked again here, so the limit holds. */
-export async function usePromo(tx: SqlDriver, id: number) {
+export async function countPromoUse(tx: SqlDriver, id: number) {
   const { changes } = await tx.run(`UPDATE promo_codes SET usage_count = usage_count + 1 WHERE id = ? AND ${USABLE}`, [id]);
   if (!changes) throw new Error(UNUSABLE);
 }

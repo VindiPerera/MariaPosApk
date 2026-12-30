@@ -3,7 +3,7 @@ import type { Database } from '@/db/database';
 import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import { can, type Actor } from './permissions';
-import { allocate, settleSql, toMoney, type SettleMethod } from './settlement';
+import { allocate, settleParts, settleSql, toMoney, type SettleMethod, type SettlePart } from './settlement';
 import { requireShift } from './shifts';
 import { utcNow } from './time';
 
@@ -96,6 +96,12 @@ export const listCustomerBills = (db: Database, customerId: number, limit = 50) 
     'SELECT id, invoice_number, sale_date, total_amount, payment_method FROM sales WHERE customer_id = ? AND deleted = 0 ORDER BY id DESC LIMIT ?', [customerId, limit],
   );
 
+export interface PointsRow { type: string; points: number; note: string; created_at: string }
+export const listPoints = (db: Database, customerId: number, limit = 30) =>
+  db.all<PointsRow>(
+    "SELECT type, points, COALESCE(note, '') AS note, created_at FROM loyalty_transactions WHERE customer_id = ? ORDER BY id DESC LIMIT ?", [customerId, limit],
+  );
+
 export interface Debtor { id: number; name: string; phone: string | null; bills: number; owed: number; since: string }
 export const listDebtors = (db: Database, search = '') =>
   db.all<Debtor>(
@@ -127,22 +133,26 @@ export async function getCredit(db: Database, customerId: number) {
 
 /** Takes money for one credit bill, or for all of a customer's bills starting with the oldest. */
 export async function takeCreditPayment(
-  db: Database, actor: Actor, customerId: number, input: { amount: number; method: SettleMethod; notes: string; billId?: number },
+  db: Database, actor: Actor, customerId: number, input: { amount: number; method: SettleMethod; notes: string; billId?: number; split?: SettlePart[] },
 ): Promise<void> {
   if (!can(actor, 'can_access_credit')) throw new Error('You are not allowed to take credit payments.');
   await db.write(async (tx) => {
     const shift = await requireShift(tx, actor.id);
-    const bills = await tx.all<{ id: number; remaining: number }>(
-      `SELECT id, remaining_amount AS remaining FROM credit_bills
-       WHERE customer_id = ?1 AND deleted = 0 AND remaining_amount > 0 AND (?2 IS NULL OR id = ?2) ORDER BY created_at, id`, [customerId, input.billId ?? null],
-    );
-    for (const { id, amount } of allocate(bills, input.amount)) {
-      await tx.run(
-        'INSERT INTO credit_payments (credit_bill_id, amount, payment_method, user_id, notes, uuid, updated_at, shift_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, amount, input.method, actor.id, input.notes.trim(), randomUUID(), utcNow(), shift.id],
+    const parts = settleParts(input);
+    for (const part of parts) {
+      // Read again for each part, because the part before it paid some of these bills
+      const bills = await tx.all<{ id: number; remaining: number }>(
+        `SELECT id, remaining_amount AS remaining FROM credit_bills
+         WHERE customer_id = ?1 AND deleted = 0 AND remaining_amount > 0 AND (?2 IS NULL OR id = ?2) ORDER BY created_at, id`, [customerId, input.billId ?? null],
       );
-      await tx.run(settleSql('credit_bills'), [amount, utcNow(), id]);
+      for (const { id, amount } of allocate(bills, part.amount)) {
+        await tx.run(
+          'INSERT INTO credit_payments (credit_bill_id, amount, payment_method, user_id, notes, uuid, updated_at, shift_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, amount, part.method, actor.id, input.notes.trim(), randomUUID(), utcNow(), shift.id],
+        );
+        await tx.run(settleSql('credit_bills'), [amount, utcNow(), id]);
+      }
     }
-    await logAction(tx, actor, 'CREDIT_PAYMENT', { type: 'customer', id: customerId, details: `${input.amount} ${input.method}` });
+    await logAction(tx, actor, 'CREDIT_PAYMENT', { type: 'customer', id: customerId, details: parts.map((p) => `${p.amount} ${p.method}`).join(', ') });
   });
 }

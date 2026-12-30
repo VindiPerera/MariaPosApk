@@ -21,7 +21,16 @@ export const SETTING_DEFAULTS = {
   bill_note: 'Thank you for your business!',
   bill_language: 'en',
   bill_width: '48',
+  /** Mobile only: the picture itself, so a backup holds it too. The desktop keeps a file path under bill_logo. */
+  bill_logo_image: '',
+  bill_logo_width_mm: '60',
+  bill_logo_height_mm: '20',
+  bill_barcode: '1',
   theme_accent: '#c62828',
+  theme_background: '#f5f5f5',
+  theme_text: '#1a1a1a',
+  /** Minutes without a touch before the person is signed out. 0 is never. The desktop uses one hour. */
+  auto_signout: '60',
   table_management_enabled: '0',
   restaurant_table_count: '0',
   kot_enabled: '1',
@@ -66,6 +75,9 @@ export const SETTING_DEFAULTS = {
   restaurant_mode: '0',
   invoice_prefix: '',
 };
+
+/** Letters of the saved picture; about 750 KB. */
+const MAX_LOGO = 1_000_000;
 
 export type Settings = typeof SETTING_DEFAULTS;
 export type SettingKey = keyof Settings;
@@ -122,7 +134,7 @@ function validate(key: SettingKey, value: string) {
   const amount = /^\d+(\.\d{1,2})?$/.test(value) && Number(value) <= 999999.99;
   if (/_charge_value$/.test(key) && !amount) throw new Error('Enter each charge as a number, such as 10 or 150.50.');
   if (/_charge_type$/.test(key) && value !== 'pct' && value !== 'flat') throw new Error('Choose percent or fixed.');
-  if (/_enabled$|^restaurant_mode$|^kot_print_separately$|^cloud_auto_sync$|^print_after_sale$|^printer_cut$|^printer_drawer$/.test(key) && !onOff) throw new Error('Choose on or off.');
+  if (/_enabled$|^restaurant_mode$|^kot_print_separately$|^cloud_auto_sync$|^print_after_sale$|^bill_barcode$|^printer_cut$|^printer_drawer$/.test(key) && !onOff) throw new Error('Choose on or off.');
   const millimetres = (min: number, max: number) => /^\d+(\.\d+)?$/.test(value) && Number(value) >= min && Number(value) <= max;
   const checks: Partial<Record<SettingKey, [boolean, string]>> = {
     currency_symbol: [value !== '', 'Enter the currency symbol.'],
@@ -142,6 +154,12 @@ function validate(key: SettingKey, value: string) {
     barcode_paper: [value === 'a4' || value === 'roll', 'Choose the paper.'],
     waiter_api_pin: [/^\d{6}$/.test(value), 'The waiter PIN must have 6 digits.'],
     theme_accent: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
+    theme_background: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
+    theme_text: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
+    auto_signout: [wholeNumber(0, 1440), 'Choose when to sign out.'],
+    bill_logo_image: [value === '' || (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length <= MAX_LOGO), 'This picture cannot be used. Choose a smaller one.'],
+    bill_logo_width_mm: [millimetres(5, 80), 'The logo width must be from 5 to 80 mm.'],
+    bill_logo_height_mm: [millimetres(5, 80), 'The logo height must be from 5 to 80 mm.'],
     invoice_prefix: [isValidInvoicePrefix(value), 'The bill prefix must be 2 to 6 capital letters or numbers.'],
   };
   const [ok, message] = checks[key] ?? [true, ''];

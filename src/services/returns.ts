@@ -144,7 +144,8 @@ export async function revertBill(db: Database, actor: Actor, saleId: number, met
   });
 }
 
-async function saveReturn(
+/** Part of a bigger step: `returnItems`, `revertBill` or an exchange. */
+export async function saveReturn(
   tx: SqlDriver, actor: Actor, saleId: number, bill: Returnable, refund: Refund,
   input: { quantities: ReturnQuantities; method: RefundMethod; notes: string; type: 'return' | 'sale_revert' },
 ): Promise<number> {
@@ -229,6 +230,20 @@ async function nextReturnNumber(tx: SqlDriver, invoice: string): Promise<string>
   );
   return `${start}${String((last?.n ?? 0) + 1).padStart(4, '0')}`;
 }
+
+export interface ReturnRow { id: number; sale_id: number; return_number: string; invoice_number: string; date: string; cashier: string; notes: string; total: number }
+
+/** Returns of a period, newest first. People who may not see reports get only their own. */
+export const listReturns = (db: Database, actor: Actor, filter: { from: string; to: string; search: string }, limit = 50) =>
+  db.all<ReturnRow>(
+    `SELECT r.id, r.original_sale_id AS sale_id, r.return_number, r.original_invoice_number AS invoice_number, r.return_date AS date,
+       COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier, COALESCE(r.notes, '') AS notes, r.total_refund_amount AS total
+     FROM sales_returns r LEFT JOIN users u ON u.id = r.user_id
+     WHERE r.deleted = 0 AND (?1 IS NULL OR r.user_id = ?1) AND r.return_date >= ?2 AND r.return_date < date(?3, '+1 day')
+       AND (r.return_number LIKE ?4 ESCAPE '\\' OR r.original_invoice_number LIKE ?4 ESCAPE '\\' OR r.notes LIKE ?4 ESCAPE '\\')
+     ORDER BY r.id DESC LIMIT ?5`,
+    [can(actor, 'can_view_reports') ? null : actor.id, filter.from, filter.to, `%${filter.search.trim().replace(/[\\%_]/g, '\\$&')}%`, limit],
+  );
 
 export interface ReturnSlip {
   id: number;

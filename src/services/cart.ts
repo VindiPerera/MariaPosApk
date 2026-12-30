@@ -67,6 +67,24 @@ export function listSellable(db: Database, options: { search?: string; categoryI
 export const listSellableVariants = (db: Database, parentId: number) =>
   db.all<Sellable>(`${SELLABLE} AND p.parent_id = ? ORDER BY p.id`, [parentId]);
 
+/** What sold most in the last 30 days, as on the desktop. A variant shows up as itself. */
+export const listPopular = (db: Database, limit = 8) =>
+  db.all<Sellable>(
+    `${SELLABLE} AND COALESCE(p.has_variants, 0) = 0 AND p.id IN (
+       SELECT i.product_id FROM sale_items i JOIN sales s ON s.id = i.sale_id
+       WHERE s.deleted = 0 AND i.deleted = 0 AND s.sale_date >= datetime('now', 'localtime', '-30 days')
+       GROUP BY i.product_id ORDER BY SUM(i.quantity) DESC LIMIT ?) ORDER BY p.name COLLATE NOCASE`, [limit],
+  );
+
+/** Prices and stock to look at, without selling. Every variant has its own row. */
+export function checkPrices(db: Database, search: string, limit = 30) {
+  const like = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
+  return db.all<Sellable>(
+    `${SELLABLE} AND COALESCE(p.has_variants, 0) = 0 AND (p.name LIKE ?1 ESCAPE '\\' OR p.barcode LIKE ?1 ESCAPE '\\')
+     ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?2`, [like, limit],
+  );
+}
+
 export const getSellable = (db: Database, id: number) => db.get<Sellable>(`${SELLABLE} AND p.id = ?`, [id]);
 
 export const findByBarcode = (db: Database, barcode: string) =>

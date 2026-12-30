@@ -11,6 +11,7 @@ import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
 import { printReceipt, shareHtml } from '@/ui/print';
+import { HalfOrFull, useSplit } from '@/ui/SettleFields';
 import { ShiftGate } from '@/ui/ShiftGate';
 import { useLoad } from '@/ui/useLoad';
 
@@ -23,7 +24,8 @@ function Credit() {
   const { db, settings } = useReady();
   const user = useUser();
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState<SettleMethod>('cash');
+  const [method, setMethod] = useState<SettleMethod | 'split'>('cash');
+  const split = useSplit();
   const [notes, setNotes] = useState('');
   const [bill, setBill] = useState('');
   const load = useCallback(async () => {
@@ -43,8 +45,12 @@ function Credit() {
   const money = (value: number) => formatMoney(value, settings);
   const owed = credit.bills.find((b) => String(b.id) === bill)?.remaining ?? credit.owed;
   const save = () => run(async () => {
-    await takeCreditPayment(db, user, id, { amount: parseNumber(amount, 'Amount', 999_999_999), method, notes, billId: Number(bill) || undefined });
+    await takeCreditPayment(db, user, id, {
+      ...(method === 'split' ? { amount: 0, method: 'cash' as const, split: split.parts() } : { amount: parseNumber(amount, 'Amount', 999_999_999), method }),
+      notes, billId: Number(bill) || undefined,
+    });
     setAmount('');
+    split.clear();
     setNotes('');
     setBill('');
     reload();
@@ -67,8 +73,13 @@ function Credit() {
             label="For" value={bill} onChange={setBill}
             options={[{ value: '', label: 'All bills, oldest first' }, ...credit.bills.map((b) => ({ value: String(b.id), label: b.invoice_number }))]}
           />
-          <Field label="Amount" hint={`Up to ${money(owed)}`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-          <Choice label="Paid by" value={method} options={SETTLE_METHODS} onChange={setMethod} />
+          <Choice label="Paid by" value={method} options={[...SETTLE_METHODS, { value: 'split', label: 'Split payment' }]} onChange={setMethod} />
+          {method === 'split' ? split.fields : (
+            <>
+              <Field label="Amount" hint={`Up to ${money(owed)}`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+              <HalfOrFull owed={owed} onChange={setAmount} />
+            </>
+          )}
           <Field label="Note (optional)" value={notes} onChangeText={setNotes} />
           <Message text={error} />
           <Button title="Save payment" onPress={save} busy={busy} />

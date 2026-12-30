@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatMoney } from '@/services/money';
 import { formatQuantity } from '@/services/numbers';
@@ -10,6 +10,7 @@ import { listProducts, type ProductFilter, type ProductListItem } from '@/servic
 import { useReady } from '@/stores/app';
 import { BarcodeScanner } from '@/ui/BarcodeScanner';
 import { Button, Choice, Field, Message, Row } from '@/ui/components';
+import { Text } from '@/ui/Text';
 import { colors, space } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 

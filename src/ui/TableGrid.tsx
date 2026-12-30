@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { colors, space, useAccent } from './theme';
 
 export interface GridTable<Id> { id: Id; number: number; busy: boolean; detail: string; amount?: string }

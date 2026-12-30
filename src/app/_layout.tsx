@@ -2,12 +2,13 @@ import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { AppState } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { can } from '@/services/permissions';
 import { useApp } from '@/stores/app';
 import { Body, Button, Card, Screen } from '@/ui/components';
 import { Background } from '@/ui/Background';
-import { colors, useAccent } from '@/ui/theme';
+import { colors, useAccent, useBackground } from '@/ui/theme';
+import { useAutoSignOut } from '@/ui/useAutoSignOut';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -28,6 +29,8 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 export default function RootLayout() {
   const { phase, user, start, reload } = useApp();
   const accent = useAccent();
+  const background = useBackground();
+  const touched = useAutoSignOut();
 
   useEffect(() => { void start(); }, [start]);
   useEffect(() => { if (phase.status !== 'loading') SplashScreen.hide(); }, [phase.status]);
@@ -58,14 +61,14 @@ export default function RootLayout() {
   // Without this the router picks a first page itself, by its own sorting and not by the order below
   const first = { name: waiter ? 'waiter/index' : !licensed ? 'license' : phase.needsSetup ? 'setup' : !user ? 'login' : 'index' };
   return (
-    <>
+    <View style={styles.flex} onStartShouldSetResponderCapture={() => { touched(); return false; }}>
       <Background />
       <StatusBar style={signedIn || waiter ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: accent },
           headerTintColor: colors.onAccent,
-          contentStyle: { backgroundColor: colors.background },
+          contentStyle: { backgroundColor: background },
         }}
       >
         <Stack.Protected redirectTo={first} guard={waiter}>
@@ -82,11 +85,13 @@ export default function RootLayout() {
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={licensed && !phase.needsSetup && !user}>
           <Stack.Screen name="login" options={{ headerShown: false }} />
+          <Stack.Screen name="forgot" options={{ title: 'Forgot password' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={signedIn}>
           <Stack.Screen name="index" options={{ title: phase.settings.bill_name || 'MariaPoS' }} />
           <Stack.Screen name="password" options={{ title: 'Change password' }} />
           <Stack.Screen name="billing/index" options={{ title: 'Billing' }} />
+          <Stack.Screen name="billing/prices" options={{ title: 'Price check' }} />
           <Stack.Screen name="billing/cart" options={{ title: 'Bill' }} />
           <Stack.Screen name="billing/pay" options={{ title: 'Payment' }} />
           <Stack.Screen name="billing/bill/[id]" options={{ title: 'Bill' }} />
@@ -98,6 +103,7 @@ export default function RootLayout() {
           <Stack.Screen name="till/index" options={{ title: 'Till' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_process_returns')}>
+          <Stack.Screen name="sales/returns" options={{ title: 'Returns' }} />
           <Stack.Screen name="sales/return/[id]" options={{ title: 'Return items' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_manage_expenses')}>
@@ -167,6 +173,8 @@ export default function RootLayout() {
           <Stack.Screen name="settings/audit" options={{ title: 'Audit log' }} />
         </Stack.Protected>
       </Stack>
-    </>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({ flex: { flex: 1 } });

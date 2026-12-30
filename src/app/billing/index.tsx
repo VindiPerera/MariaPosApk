@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  chargeFor, findByBarcode, getTotals, listSellable, listSellableVariants, type OrderType, type Sellable,
+  chargeFor, findByBarcode, getTotals, listPopular, listSellable, listSellableVariants, type OrderType, type Sellable,
 } from '@/services/cart';
 import { listCategories } from '@/services/categories';
 import { formatMoney } from '@/services/money';
@@ -17,6 +17,7 @@ import { Button, Choice, Field, Message, Row, Toggle, useAction } from '@/ui/com
 import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
 import { ShiftGate } from '@/ui/ShiftGate';
+import { Text } from '@/ui/Text';
 import { colors, space, useAccent } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 
@@ -40,6 +41,7 @@ function Billing() {
   const [weighing, setWeighing] = useState<Sellable | null>(null);
   const { error, run } = useAction({ everyTap: true });
   const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
+  const { data: popular } = useLoad(useCallback(() => listPopular(db), [db]));
   const loadCategories = useCallback(() => listCategories(db), [db]);
   const { data: products, error: loadError } = useLoad(loadProducts);
   const { data: categories } = useLoad(loadCategories);
@@ -85,7 +87,26 @@ function Billing() {
             {restaurant ? <Choice label="Order" value={cart.orderType} options={ORDER_TYPES} onChange={changeType} /> : null}
             {cart.table ? <Row icon="restaurant-outline" title={`Table ${cart.table.number}`} subtitle="Tap to change the table" onPress={() => router.push('/tables')} /> : null}
             <Field label="Search name or barcode" value={search} onChangeText={setSearch} autoCorrect={false} />
-            <Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} />
+            <View style={styles.gap2}>
+              <View style={styles.flex}><Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} /></View>
+              <View style={styles.flex}><Button title="Price check" variant="secondary" onPress={() => router.push('/billing/prices')} /></View>
+            </View>
+            {popular?.length && !search.trim() && !categoryId ? (
+              <View style={styles.popular}>
+                <Text style={styles.popularTitle}>Popular</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.gap2}>
+                  {popular.map((p) => (
+                    <Pressable
+                      key={p.id} onPress={() => void run(() => pick(p))} accessibilityRole="button" accessibilityLabel={`Popular: ${p.name}`}
+                      style={({ pressed }) => [styles.quick, pressed && { opacity: 0.6 }]}
+                    >
+                      <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
+                      <Text style={styles.stock}>{formatMoney(p.price, settings)}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <Choice
                 label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
@@ -147,6 +168,10 @@ function ProductTile({ item, onPress }: { item: Sellable; onPress: () => void })
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   gap: { gap: space.sm },
+  gap2: { flexDirection: 'row', gap: space.sm },
+  popular: { gap: 6 },
+  popularTitle: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+  quick: { maxWidth: 170, minHeight: 52, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   list: { padding: space.md, gap: space.sm },
   header: { gap: space.md, marginBottom: space.sm },
   tile: { flex: 1, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: space.sm, gap: 4 },

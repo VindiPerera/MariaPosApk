@@ -1,6 +1,6 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { deleteCustomer, getCustomer, listCustomerBills, saveCustomer, type CustomerInput } from '@/services/customers';
+import { deleteCustomer, getCustomer, listCustomerBills, listPoints, saveCustomer, type CustomerInput } from '@/services/customers';
 import { formatMoney } from '@/services/money';
 import { can } from '@/services/permissions';
 import { PAYMENT_LABELS, type PaymentMethod } from '@/services/sales';
@@ -22,9 +22,9 @@ export default function CustomerScreen() {
   const [limit, setLimit] = useState(PAGE);
   const load = useCallback(async () => {
     if (!id) return null;
-    const [customer, bills] = await Promise.all([getCustomer(db, id), listCustomerBills(db, id, limit)]);
+    const [customer, bills, points] = await Promise.all([getCustomer(db, id), listCustomerBills(db, id, limit), listPoints(db, id)]);
     if (!customer) throw new Error('This customer no longer exists.');
-    return { customer, bills };
+    return { customer, bills, points };
   }, [db, id, limit]);
   const { data, error: loadError } = useLoad(load);
   const { busy, error, run } = useAction();
@@ -62,6 +62,11 @@ export default function CustomerScreen() {
         <Message text={error} />
         <Button title="Save" onPress={save} busy={busy} />
       </Card>
+      {data?.points.length ? (
+        <Card title="Points history">
+          {data.points.map((p, i) => <Body key={i}>{p.points >= 0 ? '+' : '−'}{Math.abs(Math.round(p.points * 100) / 100)}  •  {p.created_at.slice(0, 16)}{p.note ? `  •  ${p.note}` : ''}</Body>)}
+        </Card>
+      ) : null}
       {data?.bills.map((b) => (
         <Row
           key={b.id} icon="receipt-outline" title={formatMoney(b.total_amount, settings)} onPress={() => router.push(`/billing/bill/${b.id}?copy=1`)}

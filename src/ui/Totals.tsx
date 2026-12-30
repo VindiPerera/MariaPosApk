@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { Totals as Amounts } from '@/services/cart';
 import { formatMoney } from '@/services/money';
 import { useReady } from '@/stores/app';
+import { Text } from './Text';
 import { colors } from './theme';
 
 export function Totals({ totals, chargeLabel }: { totals: Amounts; chargeLabel: string }) {

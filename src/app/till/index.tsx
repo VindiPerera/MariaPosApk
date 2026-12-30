@@ -1,10 +1,13 @@
 import { useCallback, useState } from 'react';
+import { logAction } from '@/services/audit';
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { addTillEntry, getShiftSummary, listTillEntries, requireShift, type CashDirection } from '@/services/shifts';
 import { useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Screen, useAction } from '@/ui/components';
+import { confirm } from '@/ui/confirm';
+import { openDrawer } from '@/ui/print';
 import { ShiftGate } from '@/ui/ShiftGate';
 import { useLoad } from '@/ui/useLoad';
 
@@ -27,6 +30,12 @@ function Till() {
   }, [db, user.id]);
   const { data, error: loadError, reload } = useLoad(load);
   const { busy, error, run } = useAction();
+  const drawer = useAction();
+  const open = () => confirm('Open the cash drawer?', 'This is written in the audit log.', 'Open', () => void drawer.run(async () => {
+    // Written first, so a try counts even when the printer does not answer
+    await logAction(db, user, 'no_sale_drawer_open', { type: 'till', details: 'Cash drawer opened without a sale' });
+    await openDrawer(settings);
+  }));
   const save = () => run(async () => {
     await addTillEntry(db, user, type, parseNumber(amount, 'Amount', 99_999_999), note);
     setAmount('');
@@ -45,6 +54,12 @@ function Till() {
         <Message text={error} />
         <Button title="Save" onPress={save} busy={busy} />
       </Card>
+      {settings.printer_address ? (
+        <Card title="Cash drawer">
+          <Message text={drawer.error} />
+          <Button title="Open the drawer" variant="secondary" onPress={open} busy={drawer.busy} />
+        </Card>
+      ) : null}
       {data?.entries.length ? (
         <Card title="Entries in this shift">
           {data.entries.map((e) => (

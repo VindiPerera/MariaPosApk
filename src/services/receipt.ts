@@ -1,5 +1,6 @@
 import type { CreditBill, CreditPayment, CustomerDetails } from './customers';
 import { formatOrderNumber, type KotTicket } from './kot';
+import { code128 } from './labels';
 import { formatMoney } from './money';
 import { formatQuantity } from './numbers';
 import { formatCell, type Cell, type Table } from './reports';
@@ -10,12 +11,12 @@ import type { ShiftSummary } from './shifts';
 import type { Delivery, DeliveryLine } from './suppliers';
 
 const EN = {
-  phone: 'Phone', copy: 'COPY', provisional: 'PROVISIONAL BILL', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
+  phone: 'Tel', copy: 'COPY', provisional: 'PROVISIONAL BILL', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
   cashier: 'Cashier', table: 'Table', order: 'Order', qty: 'Qty', price: 'Price', total: 'Total', item: 'Item',
   cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque', credit: 'Credit', split_payment: 'Split payment',
   subtotal: 'Subtotal', discount: 'Discount', service: 'Service charge', delivery: 'Delivery charge', takeaway: 'Takeaway charge',
-  grand: 'TOTAL', paymethod: 'Payment', creditsale: 'CREDIT SALE', paid: 'Paid', due: 'Amount due', balance: 'Balance',
-  taxNo: 'Tax No',
+  grand: 'TOTAL', paymethod: 'Payment Method', creditsale: 'CREDIT SALE', paid: 'Paid Amount', due: 'Amount due', balance: 'Balance',
+  taxNo: 'Tax No', walkIn: 'Walk-in Customer',
 };
 type Labels = typeof EN;
 
@@ -40,7 +41,7 @@ const escapeHtml = (text: string) =>
 /** Roll width in millimetres: 58 for the narrow paper setting, otherwise 80. */
 export const paperWidth = (settings: Settings) => (Number(settings.bill_width) <= 32 ? 58 : 80);
 
-const page = (settings: Settings, body: string) => `<!DOCTYPE html><html><head><meta charset="utf-8">
+const page = (settings: Settings, body: string, style = '') => `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>
 @page { size: ${paperWidth(settings)}mm auto; margin: 0; }
 * { box-sizing: border-box; }
@@ -49,7 +50,35 @@ body { width: ${paperWidth(settings)}mm; margin: 0; padding: 3mm; color: #000; f
 table { width: 100%; border-collapse: collapse; } td { padding: 1px 0; vertical-align: top; }
 td:last-child:not(:first-child) { text-align: right; white-space: nowrap; }
 hr { border: 0; border-top: 1px dashed #000; margin: 5px 0; }
-</style></head><body>${body}</body></html>`;
+.till { font-family: monospace; font-size: ${paperWidth(settings) === 58 ? 10 : 11}px; line-height: 1.35; }
+.till hr { margin: 6px 0; } .till hr.d { height: 4px; border-bottom: 1px dashed #000; }
+.till .big { font-size: 1.35em; } .gap { margin: 10px 0; }
+.items td { padding: 2px 0 2px 1ch; } .items td:first-child { padding-left: 0; overflow-wrap: anywhere; }
+.items td:not(:first-child) { text-align: right; white-space: nowrap; }
+</style></head><body class="${style}">${body}</body></html>`;
+
+/** The shop's logo. Printers without grey print its dark parts black. */
+const logoHtml = (settings: Settings) => (settings.bill_logo_image ? `<div class="c"><img alt="" src="${settings.bill_logo_image}" style="width:${
+  Math.min(Number(settings.bill_logo_width_mm), paperWidth(settings) - 6)}mm;max-width:100%;max-height:${Number(settings.bill_logo_height_mm)}mm;object-fit:contain"></div>` : '');
+
+/** The bill number as a barcode, to find the bill again for a return. Each bar is a whole number of printer dots, so it stays sharp. */
+function invoiceBarcode(invoice: string, settings: Settings): string {
+  if (settings.bill_barcode !== '1' || !/^[\x20-\x7e]+$/.test(invoice)) return '';
+  const bars = code128(invoice, { compact: true });
+  const total = bars.reduce((sum, w) => sum + w, 0);
+  const paper = paperWidth(settings);
+  const dotsPerMm = (paper === 58 ? 384 : 576) / (paper - 5);
+  const dots = Math.min(Math.floor(((paper - 5) * dotsPerMm) / total), 2);
+  if (dots < 1) return '';
+  let x = 0;
+  const rects = bars.map((w, i) => {
+    const bar = i % 2 ? '' : `<rect x="${x}" y="0" width="${w}" height="10"/>`;
+    x += w;
+    return bar;
+  }).join('');
+  return `<div class="c" style="margin:3mm -0.5mm 0"><svg viewBox="0 0 ${total} 10" preserveAspectRatio="none" shape-rendering="crispEdges" style="width:${
+    ((total * dots) / dotsPerMm).toFixed(3)}mm;height:10mm">${rects}</svg><br>${escapeHtml(invoice)}</div>`;
+}
 
 const row = (left: string, right: string, style = '') => `<tr class="${style}"><td>${left}</td><td>${right}</td></tr>`;
 
@@ -65,58 +94,72 @@ export function billHtml(bill: Bill, settings: Settings, options: { copy?: boole
     ? ['CGST', 'SGST'].map((name) => row(`${name} ${tax.rate / 2}%`, money(tax.amount / 2)))
     : [row(e(`${tax.name} ${tax.rate}%`), money(tax.amount))]));
 
+  // Wide paper has room for four columns. The currency goes on every line too, unless the amounts are too long for that.
+  const wide = paperWidth(settings) === 80;
+  const longest = Math.max(0, ...bill.items.map((i) => formatMoney(i.unit_price, settings).length + formatMoney(i.quantity * i.unit_price, settings).length));
+  const price = longest <= 24 ? money : plain;
+  const quantity = (i: Bill['items'][number]) => e(`${formatQuantity(i.quantity)}${i.unit ? ` ${i.unit}` : ''}`);
+  const items = wide
+    ? `<table class="items"><tr><td>${t.item}</td><td>${t.qty}</td><td>${t.price}</td><td>${t.total}</td></tr><tr><td colspan="4" style="padding:0"><hr></td></tr>${
+      bill.items.map((i) => `<tr><td>${e(i.product_name)}</td><td>${quantity(i)}</td><td>${price(i.unit_price)}</td><td>${price(i.quantity * i.unit_price)}</td></tr>`).join('')}</table>`
+    : `<table>${row(`${t.item}<br>${t.qty} x ${t.price}`, `<br>${t.total}`)}</table><hr><table>${
+      bill.items.map((i) => row(`${e(i.product_name)}<br>${quantity(i)} x ${plain(i.unit_price)}`, `<br>${plain(i.quantity * i.unit_price)}`)).join('')}</table>`;
+
   let payment = '';
   if (bill.payment_method) {
-    const paid = row(t.paid, money(bill.paid));
     const isCredit = bill.payment_method === 'credit';
-    payment = `<hr>${isCredit ? center(t.creditsale, 'b') : ''}<table>${row(t.paymethod, t[bill.payment_method])}${
-      isCredit ? `${bill.paid > 0 ? paid : ''}${row(t.due, money(Math.abs(bill.balance)), 'b')}` : paid + row(t.balance, money(Math.abs(bill.balance)))
-    }</table>`;
+    const balance = Math.abs(bill.balance);
+    payment = `<div class="gap">${isCredit ? center(t.creditsale, 'b') : ''}<div>${t.paymethod}: ${t[bill.payment_method]}</div><table>${
+      isCredit && !(bill.paid > 0) ? '' : row(`${t.paid}:`, money(bill.paid))}${
+      isCredit ? row(`${t.due}:`, money(balance), 'b') : balance > 0.004 ? row(`${t.balance}:`, money(balance)) : ''}</table></div>`;
   }
+  const phones = [settings.bill_phone, settings.bill_phone2].filter(Boolean).join(' / ');
+  const customer = [bill.customer_name, bill.customer_phone].filter(Boolean).join(' ') || (bill.invoice_number ? t.walkIn : '');
 
   return page(settings, [
+    logoHtml(settings),
+    settings.bill_logo_image ? '<hr class="d">' : '',
     center(settings.bill_name, 'b big'),
     center(settings.bill_address),
-    center([settings.bill_phone, settings.bill_phone2].filter(Boolean).join(' / ') && `${t.phone}: ${[settings.bill_phone, settings.bill_phone2].filter(Boolean).join(' / ')}`),
+    center(phones && `${t.phone}: ${phones}`),
     center(settings.bill_email),
     center(settings.bill_tax_reg_number && `${t.taxNo}: ${settings.bill_tax_reg_number}`),
-    '<hr>',
+    '<hr class="d"><div class="gap">',
     options.copy ? center(`*** ${t.copy} ***`, 'b') : '',
     bill.invoice_number ? '' : center(`*** ${t.provisional} ***`, 'b'),
     bill.order_number ? center(`${t.order} #${formatOrderNumber(bill.order_number)}`, 'b big') : '',
     bill.table_number ? center(`${t.table} ${bill.table_number}`, 'b big') : '',
-    '<table>',
-    bill.invoice_number ? row(t.invoice, e(bill.invoice_number)) : '',
-    row(t.date, e(bill.date)),
-    row(t.cashier, e(bill.cashier)),
-    bill.customer_name ? row(t.customer, e([bill.customer_name, bill.customer_phone].filter(Boolean).join(' '))) : '',
-    '</table><hr><table>',
-    row(`${t.item}<br>${t.qty} x ${t.price}`, t.total, 'b'),
-    ...bill.items.map((i) => row(
-      `${e(i.product_name)}<br>${e(`${formatQuantity(i.quantity)}${i.unit ? ` ${i.unit}` : ''}`)} x ${plain(i.unit_price)}`,
-      `<br>${plain(i.quantity * i.unit_price)}`,
-    )),
-    '</table><hr><table>',
-    row(t.subtotal, money(bill.subtotal)),
-    bill.discount > 0 ? row(t.discount, `- ${money(bill.discount)}`) : '',
+    center(bill.invoice_number ? `${t.invoice}: ${bill.invoice_number}` : ''),
+    center(`${t.date}: ${bill.date}`),
+    center(customer && `${t.customer}: ${customer}`),
+    center(`${t.cashier}: ${bill.cashier}`),
+    '</div><hr>',
+    items,
+    '<hr><table>',
+    row(`${t.subtotal}:`, money(bill.subtotal)),
+    bill.discount > 0 ? row(`${t.discount}:`, `- ${money(bill.discount)}`) : '',
     ...taxes,
-    ...bill.charges.map((c) => row(t[c.label], money(c.amount))),
-    row(t.grand, money(bill.total), 'b big'),
-    '</table>',
+    ...bill.charges.map((c) => row(`${t[c.label]}:`, money(c.amount))),
+    '</table><hr class="d"><table>',
+    row(`${t.grand}:`, money(bill.total), 'b big'),
+    '</table><hr class="d">',
     payment,
-    '<hr>',
+    '<div class="gap">',
     center(settings.bill_note),
+    '</div>',
     center('Powered By MariaPos - mariapos.com'),
-  ].join(''));
+    bill.invoice_number ? `<hr class="d">${invoiceBarcode(bill.invoice_number, settings)}` : '',
+  ].join(''), 'till');
 }
 
 /** Shows whether the paper size is right and every language can be read. */
 export const testHtml = (settings: Settings): string => page(settings, [
+  logoHtml(settings),
   `<div class="c b big">${escapeHtml(settings.bill_name)}</div><div class="c b">TEST PRINT</div><hr>`,
   `<table>${row('Paper', `${paperWidth(settings)} mm`)}${row('Left edge', 'Right edge')}</table><hr>`,
   '<div class="c">English<br>සිංහල<br>தமிழ்</div><hr>',
   '<div class="c">If both edges are on the paper, the printer is ready.</div>',
-].join(''));
+].join(''), 'till');
 
 /** Quantities only, no prices. Lines to pack are listed apart from what is served at the table. */
 export function kotHtml(ticket: KotTicket, settings: Settings, options: { copy?: boolean } = {}): string {
@@ -142,6 +185,7 @@ export function returnHtml(slip: ReturnSlip, settings: Settings): string {
   const money = (value: number) => e(formatMoney(value, settings));
   const offCredit = slip.total - slip.pay_out;
   return page(settings, [
+    logoHtml(settings),
     `<div class="c b big">${e(settings.bill_name)}</div><div class="c">${e(settings.bill_address)}</div>`,
     '<hr><div class="c b big">RETURN</div><table>',
     row('Return No', e(slip.return_number)),
@@ -157,7 +201,7 @@ export function returnHtml(slip: ReturnSlip, settings: Settings): string {
     offCredit > 0.005 ? row('Taken off credit', money(offCredit)) : '',
     slip.pay_out > 0.005 ? row(`Paid back (${e(slip.refund_method.replace('_', ' '))})`, money(slip.pay_out)) : '',
     `</table><hr><div class="c">${e(slip.notes)}</div>`,
-  ].join(''));
+  ].join(''), 'till');
 }
 
 /** Rows of a shift report, used on screen and on paper. */

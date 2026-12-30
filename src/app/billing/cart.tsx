@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { CHARGE_LABELS, chargeFor, getTotals, lineSubtotal, lowerQuantity, setLineDiscount, type Amount, type CartLine } from '@/services/cart';
 import { formatMoney } from '@/services/money';
 import { formatQuantity, parseNumber, round6 } from '@/services/numbers';
@@ -11,10 +11,12 @@ import { getProvisionalBill } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { Button, Card, Choice, Field, Message, Screen, Toggle, useAction } from '@/ui/components';
+import { ApprovalSheet } from '@/ui/ApprovalSheet';
 import { confirm } from '@/ui/confirm';
 import { printReceipt } from '@/ui/print';
 import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
+import { Text } from '@/ui/Text';
 import { colors, space } from '@/ui/theme';
 import { Totals } from '@/ui/Totals';
 import { useKot } from '@/ui/useKot';
@@ -37,7 +39,11 @@ export default function CartScreen() {
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
   const charge = chargeFor(settings, orderType);
   const totals = getTotals(cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : charge);
-  const mayDiscountBill = can(user, 'can_apply_bill_discount');
+  const mayDiscountBill = can(user, 'can_apply_bill_discount') || can(cart.approvedBy, 'can_apply_bill_discount');
+  const mayDiscountItems = can(user, 'can_apply_item_discount') || can(cart.approvedBy, 'can_apply_item_discount');
+  // Asks a manager first when this person may not give the discount
+  const [asking, setAsking] = useState<CartLine | 'bill' | null>(null);
+  const discount = (what: CartLine | 'bill') => ((what === 'bill' ? mayDiscountBill : mayDiscountItems) ? setDiscounting(what) : setAsking(what));
 
   const setQuantity = async (line: CartLine, quantity: number) => {
     const more = round6(quantity - line.quantity);
@@ -77,7 +83,7 @@ export default function CartScreen() {
             {line.unit === null ? <Step label="−" name="Less" onPress={() => void items.run(() => cart.change((lines) => lowerQuantity(lines, line.key, (lines.find((l) => l.key === line.key)?.quantity ?? 1) - 1)))} /> : null}
             <Step label={`${formatQuantity(line.quantity)}${line.unit ? ` ${line.unit}` : ''}`} name="Change the quantity" onPress={() => setEditing(line)} />
             {line.unit === null ? <Step label="+" name="More" onPress={() => void items.run(() => cart.add({ id: line.product_id }, 1, line))} /> : null}
-            {can(user, 'can_apply_item_discount') ? <Step label="Discount" onPress={() => setDiscounting(line)} /> : null}
+            <Step label="Discount" onPress={() => discount(line)} />
             <Step label="Remove" onPress={() => void items.run(() => setQuantity(line, 0))} />
           </View>
           {orderType === 'dine_in' ? (
@@ -90,7 +96,7 @@ export default function CartScreen() {
       ))}
       <Card>
         <Totals totals={totals} chargeLabel={charge ? CHARGE_LABELS[charge.kind] : ''} />
-        {mayDiscountBill ? <Button title={cart.billDiscount ? 'Change bill discount' : 'Bill discount'} variant="secondary" onPress={() => setDiscounting('bill')} /> : null}
+        <Button title={cart.billDiscount ? 'Change bill discount' : 'Bill discount'} variant="secondary" onPress={() => discount('bill')} />
         {mayDiscountBill && charge ? (
           <Toggle label={CHARGE_LABELS[charge.kind]} value={!cart.waiveCharge} onChange={(on) => cart.set({ waiveCharge: !on })} />
         ) : null}
@@ -101,6 +107,13 @@ export default function CartScreen() {
       <Button title={`Pay ${formatMoney(totals.total, settings)}`} onPress={pay} disabled={busy} />
       <Button title={cart.table ? 'Cancel table order' : 'Clear bill'} variant="danger" onPress={clear} disabled={busy} />
 
+      {asking ? (
+        <ApprovalSheet
+          permission={asking === 'bill' ? 'can_apply_bill_discount' : 'can_apply_item_discount'}
+          reason={asking === 'bill' ? 'Discount on the bill' : `Discount on ${asking.product_name}`}
+          onApproved={(approvedBy) => { cart.set({ approvedBy }); setDiscounting(asking); setAsking(null); }} onClose={() => setAsking(null)}
+        />
+      ) : null}
       {editing ? (
         <QuantitySheet
           title={editing.product_name} unit={editing.unit} initial={formatQuantity(editing.quantity)}

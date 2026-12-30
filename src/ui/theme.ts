@@ -22,3 +22,11 @@ export const ACCENTS = ['#c62828', '#ad1457', '#6a1b9a', '#283593', '#1565c0', '
 
 export const useAccent = () =>
   useApp((s) => (s.phase.status === 'ready' ? s.phase.settings.theme_accent : SETTING_DEFAULTS.theme_accent));
+
+/** Light enough for every dark text below. */
+export const BACKGROUNDS = ['#f5f5f5', '#ffffff', '#fbf5e9', '#eaf2fb', '#ebf5ec', '#fbeef1', '#f2edf9', '#e4e7ea'];
+export const TEXTS = ['#1a1a1a', '#000000', '#1a2a4a', '#1b3a24', '#4a1a1a', '#3e2723'];
+
+export const useBackground = () =>
+  useApp((s) => (s.phase.status === 'ready' ? s.phase.settings.theme_background : colors.background));
+export const useTextColor = () => useApp((s) => (s.phase.status === 'ready' ? s.phase.settings.theme_text : colors.text));

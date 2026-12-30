@@ -1,14 +1,16 @@
 import { phone, path, settle, startApp } from './realApp';
 import { act, fireEvent, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { router } from 'expo-router';
 import type { Database } from '@/db/database';
 import { startTrial } from '@/services/license';
 import { defaultPermissions } from '@/services/permissions';
 import { saveProduct } from '@/services/products';
 import { listTables } from '@/services/tableOrders';
-import { setUpShop } from '@/services/users';
+import { saveSettings } from '@/services/settings';
+import { saveUser, setUpShop } from '@/services/users';
 import { useApp } from '@/stores/app';
+import { useCart } from '@/stores/cart';
 import { Printer } from '../modules/printer';
 import { createTestDb } from './testDb';
 
@@ -17,6 +19,7 @@ let db: Database;
 let problems: string[];
 beforeEach(() => {
   problems = [];
+  jest.spyOn(AppState, 'addEventListener');
   globalThis.fetch = (async () => { throw new Error('offline'); }) as typeof fetch;
   for (const kind of ['error', 'warn'] as const) jest.spyOn(console, kind).mockImplementation((...args) => {
     const text = args.map(String).join(' ').slice(0, 400);
@@ -196,5 +199,95 @@ test('a table in a restaurant: kitchen ticket, more items, service charge and pa
   await tap('Save');
   await go('/');
   expect(screen.queryAllByText('Tables')).toHaveLength(0);
+  expect(problems).toEqual([]);
+});
+
+test('a discount with approval, an exchange, colors and automatic sign-out', async () => {
+  db = await createTestDb();
+  phone.db = db;
+  await setUpShop(db, { shopName: 'Shop', restaurant: false, currencySymbol: 'Rs.', currencyCode: 'LKR', username: 'owner', password: 'secret1' });
+  await startTrial(db);
+  const admin = { id: 1, username: 'owner', role: 'admin' as const, permissions: defaultPermissions('admin') };
+  const add = (name: string, price: number) => saveProduct(db, admin, {
+    name, barcode: '', category_id: null, tax_class_id: null, hsn_sac_code: '', price, cost: 100, wholesale_price: 0, stock: 5, min_stock_level: 0,
+    description: '', discount_type: 'none', discount_value: 0, is_unlimited: false, unit: null, expire_date: '', image_path: null, variants: null,
+  });
+  await add('Soap', 200);
+  await add('Towel', 500);
+  const permissions = { ...defaultPermissions('cashier'), can_apply_bill_discount: false, can_process_returns: true };
+  const id = await saveUser(db, admin, { username: 'kamal', full_name: 'Kamal', email: '', role: 'cashier', permissions, password: 'secret2' });
+  await saveSettings(db, admin, { theme_background: '#eaf2fb', theme_text: '#1a2a4a', auto_signout: '15' });
+  await startApp();
+  await tap('Forgot password?');
+  expect(path()).toBe('/forgot');
+  sees('Ask an admin');
+  await act(async () => useApp.setState({ user: { id, username: 'kamal', role: 'cashier', permissions } }));
+  await settle(200);
+
+  await go('/billing');
+  await type('Cash in the drawer', '1000');
+  await tap('Start shift');
+  await tap('Soap', 2);
+  await tap(/View bill/);
+  await tap('Bill discount');
+  sees('Manager approval');
+  await type('Manager username', 'owner');
+  await type('Manager password', 'wrong');
+  await tap('Approve');
+  sees('Invalid username or password.');
+  await type('Manager password', 'secret1');
+  await tap('Approve', 2);
+  expect(screen.queryAllByText('Manager approval')).toHaveLength(0);
+  expect(useCart.getState().approvedBy).toMatchObject({ id: 1 });
+  await act(async () => useCart.getState().set({ billDiscount: { type: 'flat', value: 50 } }));
+  await tap(/^Pay /);
+  await type('Cash received', '1000');
+  await tap('Finish sale', 2);
+  expect(await db.all('SELECT total_amount, user_id FROM sales')).toEqual([{ total_amount: 350, user_id: id }]);
+  expect(useCart.getState().approvedBy).toBeNull();
+
+  await go('/billing');
+  await tap('Popular');
+  await fireEvent.press(screen.getByLabelText('Popular: Soap'));
+  await settle(200);
+  expect(useCart.getState().lines).toMatchObject([{ product_name: 'Soap', quantity: 1 }]);
+  await act(async () => useCart.getState().reset());
+
+  await go('/sales/returns');
+  await type('Bill number', 'NOPE');
+  await tap('Find the bill');
+  sees(/There is no bill NOPE/);
+  await type('Bill number', (await db.get<{ n: string }>('SELECT invoice_number AS n FROM sales'))!.n);
+  await tap('Find the bill');
+  expect(path()).toBe('/sales/return/1');
+  await type(/Quantity to return/, '1');
+  await type('Reason', 'Wrong one');
+  const box = last(screen.getAllByLabelText('The customer takes other items instead'));
+  await fireEvent(box, 'valueChange', true);
+  await tap('Add an item');
+  await tap('Towel');
+  await tap('OK');
+  sees('1 x Towel');
+  sees('Customer pays');
+  await tap('Save exchange', 2);
+  await settle(300);
+  expect(await db.all('SELECT total_amount FROM sales ORDER BY id')).toEqual([{ total_amount: 350 }, { total_amount: 500 }]);
+  expect(await one('SELECT COUNT(*) FROM sales_returns')).toBe(1);
+  expect(path()).toBe('/billing/bill/2');
+
+  // Nobody touches the phone for 16 minutes. An open bill keeps the person signed in.
+  const ask = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const wake = jest.mocked(AppState.addEventListener).mock.calls.filter(([kind]) => kind === 'change').map(([, listener]) => listener);
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now + 16 * 60_000);
+  const lines = [{ key: 1 }] as never;
+  await act(async () => { useCart.setState({ lines }); wake.forEach((listener) => listener('active')); });
+  expect(useApp.getState().user).not.toBeNull();
+  await act(async () => { useCart.setState({ lines: [] }); wake.forEach((listener) => listener('active')); });
+  clock.mockRestore();
+  expect(useApp.getState().user).toBeNull();
+  expect(ask).toHaveBeenCalledWith('Signed out', expect.any(String));
+  await settle(200);
+  expect(path()).toBe('/login');
   expect(problems).toEqual([]);
 });

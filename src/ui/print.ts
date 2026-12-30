@@ -61,12 +61,18 @@ export function printReceipt(html: string, settings: Settings, options: { kitche
   });
 }
 
+/** Opens the cash drawer that is connected to the bill printer. */
+export const openDrawer = (settings: Settings) => inTurn(async () => {
+  if (!settings.printer_address) throw new Error('The drawer opens through the bill printer. Choose a Bluetooth printer in Settings first.');
+  await (await allowBluetooth()).print({ address: settings.printer_address, pdf: '', dots: 576, trim: 0, cut: false, drawer: true });
+});
+
 /** After a sale: prints the bill if the shop wants that, and opens the drawer for cash. Never stops the sale. */
 export async function finishSale(bill: Bill, settings: Settings): Promise<void> {
   const drawer = opensDrawer(bill, settings);
   try {
     if (settings.print_after_sale === '1') await printReceipt(billHtml(bill, settings), settings, { drawer });
-    else if (drawer) await inTurn(async () => (await allowBluetooth()).print({ address: settings.printer_address, pdf: '', dots: 576, trim: 0, cut: false, drawer }));
+    else if (drawer) await openDrawer(settings);
   } catch (error) {
     Alert.alert(settings.print_after_sale === '1' ? 'The sale is saved, but the bill was not printed' : 'The sale is saved, but the drawer did not open', errorMessage(error));
   }
@@ -75,7 +81,7 @@ export async function finishSale(bill: Bill, settings: Settings): Promise<void> 
 /** Makes a PDF and opens the share window, e.g. for WhatsApp. */
 export async function shareHtml(html: string, settings: Settings, lines: number) {
   const { uri } = await Print.printToFileAsync({
-    html, width: Math.round(paperWidth(settings) * POINTS_PER_MM), height: Math.round((140 + lines * 10) * POINTS_PER_MM),
+    html, width: Math.round(paperWidth(settings) * POINTS_PER_MM), height: Math.round((180 + lines * 10) * POINTS_PER_MM),
   });
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share bill' });
 }

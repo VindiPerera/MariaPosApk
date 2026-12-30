@@ -109,7 +109,7 @@ const PARAMS: Record<string, string[]> = {
   'billing/bill/[id]': ['billing/bill/1', 'billing/bill/2?copy=1'], 'reports/[key]': Object.keys(REPORTS).map((k) => `reports/${k}`),
 };
 const WITH_NEW = ['bank/account/[id]', 'customers/[id]', 'expenses/[id]', 'inventory/[id]', 'suppliers/edit/[id]', 'users/[id]', 'wastage/[id]'];
-const OTHER_START = ['_layout', 'license', 'connect', 'setup', 'restore', 'login', 'waiter/index', 'waiter/[id]'];
+const OTHER_START = ['_layout', 'license', 'connect', 'setup', 'restore', 'login', 'forgot', 'waiter/index', 'waiter/[id]'];
 const routes = pageNames.filter((n) => !OTHER_START.includes(n)).flatMap((name) =>
   (PARAMS[name] ?? (WITH_NEW.includes(name) ? [name.replace('[id]', 'new'), name.replace('[id]', '1')] : [name.replace('[id]', '1')]))
     .map((r) => `/${r}`.replace(/\/index$/, '') || '/'));
@@ -176,15 +176,15 @@ test.each(['manager', 'accountant', 'cashier', 'others'] as const)('%s only open
   await startShift(db, actor, 0);
   await open(actor);
   const opened: string[] = [];
-  for (const route of ['/settings', '/users', '/inventory', '/receiving', '/wastage', '/customers', '/credit', '/reports', '/expenses', '/bank', '/sales/return/1', '/billing']) {
+  for (const route of ['/settings', '/users', '/inventory', '/receiving', '/wastage', '/customers', '/credit', '/reports', '/expenses', '/bank', '/sales/return/1', '/sales/returns', '/billing/prices', '/billing']) {
     expect(await visit(route)).toEqual([]);
     if (path() === route) opened.push(route);
     await act(async () => { if (router.canGoBack()) router.back(); });
   }
   const allowed = ([['/users', 'can_manage_users'], ['/inventory', 'can_manage_inventory'], ['/receiving', 'can_manage_inventory'], ['/wastage', 'can_manage_inventory'],
     ['/customers', 'can_manage_customers'], ['/credit', 'can_access_credit'], ['/reports', 'can_view_reports'], ['/expenses', 'can_manage_expenses'],
-    ['/bank', 'can_manage_bank'], ['/sales/return/1', 'can_process_returns']] as const).filter(([, key]) => can(actor, key)).map(([r]) => r);
-  expect(opened).toEqual([...allowed, '/billing']);
+    ['/bank', 'can_manage_bank'], ['/sales/return/1', 'can_process_returns'], ['/sales/returns', 'can_process_returns']] as const).filter(([, key]) => can(actor, key)).map(([r]) => r);
+  expect(opened).toEqual([...allowed, '/billing/prices', '/billing']);
 });
 
 test('works when the shift is closed', async () => {

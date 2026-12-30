@@ -21,6 +21,22 @@ export async function importImage(uri: string, width: number, height: number): P
   return name;
 }
 
+/** Printers use at most 576 dots across, so more detail would only make the bill slow. */
+const LOGO_EDGE = 576;
+const MAX_LOGO_LETTERS = 900_000;
+
+/** The picture as text, to keep in the settings. PNG keeps sharp edges; a photo that gets too big becomes a JPEG. */
+export async function importLogo(uri: string, width: number, height: number): Promise<string> {
+  const context = ImageManipulator.manipulate(uri);
+  if (Math.max(width, height) > LOGO_EDGE) context.resize(width >= height ? { width: LOGO_EDGE } : { height: LOGO_EDGE });
+  const image = await context.renderAsync();
+  const png = await image.saveAsync({ format: SaveFormat.PNG, base64: true });
+  if (png.base64 && png.base64.length <= MAX_LOGO_LETTERS) return `data:image/png;base64,${png.base64.replace(/\s/g, '')}`;
+  const jpeg = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.85, base64: true });
+  if (!jpeg.base64) throw new Error('This picture cannot be used. Choose another one.');
+  return `data:image/jpeg;base64,${jpeg.base64.replace(/\s/g, '')}`;
+}
+
 /** Photo names in a backup come from outside the app, so anything that is not a plain file name is refused. */
 const isPhotoName = (name: string) => /^[\w-]+\.jpg$/i.test(name);
 

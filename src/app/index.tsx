@@ -1,13 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback } from 'react';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { getAlerts } from '@/services/alerts';
 import { needsBackup } from '@/services/backup';
 import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
 import type { SettingKey } from '@/services/settings';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { describeSync, useSync } from '@/stores/sync';
 import { Body, Button, Card, Row, Screen, type IconName } from '@/ui/components';
+import { Text } from '@/ui/Text';
 import { colors, space, useAccent } from '@/ui/theme';
+import { useLoad } from '@/ui/useLoad';
 
 interface Tile {
   title: string;
@@ -27,6 +31,7 @@ const TILES: Tile[] = [
   { title: 'Inventory', icon: 'cube-outline', needs: 'can_manage_inventory', open: () => router.push('/inventory') },
   { title: 'Wastage', icon: 'trash-outline', needs: 'can_manage_inventory', restaurant: true, open: () => router.push('/wastage') },
   { title: 'Sales history', icon: 'time-outline', open: () => router.push('/sales') },
+  { title: 'Returns', icon: 'return-down-back-outline', needs: 'can_process_returns', open: () => router.push('/sales/returns') },
   { title: 'Customers', icon: 'people-outline', needs: 'can_manage_customers', open: () => router.push('/customers') },
   { title: 'Credit', icon: 'card-outline', needs: 'can_access_credit', open: () => router.push('/credit') },
   { title: 'Suppliers', icon: 'business-outline', needs: 'can_manage_inventory', open: () => router.push('/suppliers') },
@@ -42,7 +47,8 @@ const TILES: Tile[] = [
 
 export default function HomeScreen() {
   const user = useUser();
-  const { license, settings } = useReady();
+  const { db, license, settings } = useReady();
+  const { data: alerts } = useLoad(useCallback(() => getAlerts(db, user), [db, user]));
   const signOut = useApp((s) => s.signOut);
   const accent = useAccent();
   const status = useSync((s) => s.status);
@@ -70,6 +76,12 @@ export default function HomeScreen() {
           icon="save-outline" title="Make a backup" onPress={() => router.push('/settings/backup')}
           subtitle={settings.last_backup_at ? `The last one is from ${settings.last_backup_at.slice(0, 10)}` : 'If this phone is lost, a backup brings your data back'}
         />
+      ) : null}
+      {alerts?.lowStock ? (
+        <Row icon="alert-circle-outline" title={`${alerts.lowStock} product(s) low on stock`} subtitle="Tap to see what to buy" onPress={() => router.push(can(user, 'can_view_reports') ? '/reports/reorder' : '/inventory')} />
+      ) : null}
+      {alerts?.cheques ? (
+        <Row icon="document-text-outline" title={`${alerts.cheques} cheque(s) due`} subtitle="Due by tomorrow, or late" onPress={() => router.push('/bank/cheques')} />
       ) : null}
       <View style={styles.grid}>
         {tiles.map((tile) => (
