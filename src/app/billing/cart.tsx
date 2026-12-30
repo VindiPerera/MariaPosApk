@@ -28,7 +28,10 @@ export default function CartScreen() {
   const user = useUser();
   const cart = useCart();
   const kot = useKot();
-  const { busy, error, run } = useAction();
+  const action = useAction();
+  const items = useAction({ everyTap: true });
+  const { run } = action;
+  const busy = action.busy || items.busy;
   const [editing, setEditing] = useState<CartLine | null>(null);
   const [discounting, setDiscounting] = useState<CartLine | 'bill' | null>(null);
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
@@ -71,16 +74,16 @@ export default function CartScreen() {
             {kot.enabled && line.kot_sent_qty > 0 ? `  •  ${formatQuantity(line.kot_sent_qty)} sent to the kitchen` : ''}
           </Text>
           <View style={styles.buttons}>
-            {line.unit === null ? <Step label="−" name="Less" onPress={() => void run(() => setQuantity(line, line.quantity - 1))} /> : null}
+            {line.unit === null ? <Step label="−" name="Less" onPress={() => void items.run(() => cart.change((lines) => lowerQuantity(lines, line.key, (lines.find((l) => l.key === line.key)?.quantity ?? 1) - 1)))} /> : null}
             <Step label={`${formatQuantity(line.quantity)}${line.unit ? ` ${line.unit}` : ''}`} name="Change the quantity" onPress={() => setEditing(line)} />
-            {line.unit === null ? <Step label="+" name="More" onPress={() => void run(() => setQuantity(line, line.quantity + 1))} /> : null}
+            {line.unit === null ? <Step label="+" name="More" onPress={() => void items.run(() => cart.add({ id: line.product_id }, 1, line))} /> : null}
             {can(user, 'can_apply_item_discount') ? <Step label="Discount" onPress={() => setDiscounting(line)} /> : null}
-            <Step label="Remove" onPress={() => void run(() => setQuantity(line, 0))} />
+            <Step label="Remove" onPress={() => void items.run(() => setQuantity(line, 0))} />
           </View>
           {orderType === 'dine_in' ? (
             <Toggle
               label="Pack to take home" value={line.is_parcel}
-              onChange={(is_parcel) => void run(() => cart.change((lines) => lines.map((l) => (l.key === line.key ? { ...l, is_parcel } : l))))}
+              onChange={(is_parcel) => void items.run(() => cart.change((lines) => lines.map((l) => (l.key === line.key ? { ...l, is_parcel } : l))))}
             />
           ) : null}
         </Card>
@@ -92,7 +95,7 @@ export default function CartScreen() {
           <Toggle label={CHARGE_LABELS[charge.kind]} value={!cart.waiveCharge} onChange={(on) => cart.set({ waiveCharge: !on })} />
         ) : null}
       </Card>
-      <Message text={error} />
+      <Message text={action.error || items.error} />
       {kot.enabled ? <Button title="Send to kitchen" variant="secondary" onPress={() => void run(kot.send)} busy={busy} disabled={!kot.unsent} /> : null}
       {orderType ? <Button title="Print bill before payment" variant="secondary" onPress={provisional} disabled={busy} /> : null}
       <Button title={`Pay ${formatMoney(totals.total, settings)}`} onPress={pay} disabled={busy} />
@@ -137,12 +140,15 @@ function DiscountSheet({ title, initial, onSave, onClose }: {
 }) {
   const [type, setType] = useState<DiscountType>(initial.type);
   const [value, setValue] = useState(initial.value ? String(initial.value) : '');
-  const { busy, error, run } = useAction();
+  const action = useAction();
+  const items = useAction({ everyTap: true });
+  const { run } = action;
+  const busy = action.busy || items.busy;
   return (
     <Sheet title={title} onClose={onClose}>
       <Choice label="Discount" value={type} options={DISCOUNTS} onChange={setType} />
       {type === 'none' ? null : <Field label={type === 'percentage' ? 'Percent' : 'Amount'} value={value} onChangeText={setValue} keyboardType="decimal-pad" />}
-      <Message text={error} />
+      <Message text={action.error || items.error} />
       <Button title="Save" busy={busy} onPress={() => run(async () => { await onSave(type, type === 'none' ? 0 : parseNumber(value, 'Discount')); onClose(); })} />
     </Sheet>
   );

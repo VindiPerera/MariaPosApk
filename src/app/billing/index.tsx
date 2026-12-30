@@ -38,7 +38,7 @@ function Billing() {
   const [scanning, setScanning] = useState(false);
   const [variants, setVariants] = useState<{ name: string; items: Sellable[] } | null>(null);
   const [weighing, setWeighing] = useState<Sellable | null>(null);
-  const { error, run } = useAction();
+  const { error, run } = useAction({ everyTap: true });
   const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
   const loadCategories = useCallback(() => listCategories(db), [db]);
   const { data: products, error: loadError } = useLoad(loadProducts);

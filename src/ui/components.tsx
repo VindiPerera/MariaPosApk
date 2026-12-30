@@ -193,15 +193,18 @@ export function Message({ text, kind = 'error' }: { text: string; kind?: 'error'
 
 export const Body = ({ children }: { children: ReactNode }) => <Text style={styles.body}>{children}</Text>;
 
-/** Runs a button's work once at a time and keeps its error text for the screen. */
-export function useAction() {
+/**
+ * Runs a button's work once at a time and keeps its error text for the screen.
+ * With `everyTap`, a tap during the work counts too. Only for work that waits its own turn, such as the cart's.
+ */
+export function useAction({ everyTap = false } = {}) {
   const [busy, setBusy] = useState(false);
   // State only changes on the next redraw, which is too late to stop a fast double tap
-  const running = useRef(false);
+  const running = useRef(0);
   const [error, setError] = useState('');
   const run = async (work: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
+    if (running.current && !everyTap) return;
+    running.current += 1;
     setBusy(true);
     setError('');
     try {
@@ -209,8 +212,8 @@ export function useAction() {
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      running.current = false;
-      setBusy(false);
+      running.current -= 1;
+      setBusy(running.current > 0);
     }
   };
   return { busy, error, run };
