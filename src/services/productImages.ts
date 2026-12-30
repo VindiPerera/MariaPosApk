@@ -21,6 +21,21 @@ export async function importImage(uri: string, width: number, height: number): P
   return name;
 }
 
+/** Photo names in a backup come from outside the app, so anything that is not a plain file name is refused. */
+const isPhotoName = (name: string) => /^[\w-]+\.jpg$/i.test(name);
+
+export async function readPhoto(name: string): Promise<Uint8Array | null> {
+  const file = isPhotoName(name) ? new File(folder(), name) : null;
+  return file?.exists ? file.bytes() : null;
+}
+
+export async function savePhoto(name: string, data: Uint8Array): Promise<void> {
+  if (!isPhotoName(name)) return;
+  const target = folder();
+  if (!target.exists) target.create({ intermediates: true });
+  await new File(target, name).write(data);
+}
+
 /** A leftover photo does no harm, so a failure here is ignored. */
 export function deleteImage(name: string | null) {
   if (!name) return;

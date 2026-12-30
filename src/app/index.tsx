@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { needsBackup } from '@/services/backup';
 import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
 import type { SettingKey } from '@/services/settings';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { describeSync, useSync } from '@/stores/sync';
-import { Body, Button, Card, Screen, type IconName } from '@/ui/components';
+import { Body, Button, Card, Row, Screen, type IconName } from '@/ui/components';
 import { colors, space, useAccent } from '@/ui/theme';
 
 interface Tile {
@@ -64,6 +65,12 @@ export default function HomeScreen() {
           {license.kind === 'license' && settings.cloud_auto_sync === '1' && status ? `\n${describeSync(status)}` : ''}
         </Body>
       </Card>
+      {user.role === 'admin' && needsBackup(settings.last_backup_at) ? (
+        <Row
+          icon="save-outline" title="Make a backup" onPress={() => router.push('/settings/backup')}
+          subtitle={settings.last_backup_at ? `The last one is from ${settings.last_backup_at.slice(0, 10)}` : 'If this phone is lost, a backup brings your data back'}
+        />
+      ) : null}
       <View style={styles.grid}>
         {tiles.map((tile) => (
           <Pressable

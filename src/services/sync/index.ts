@@ -44,6 +44,9 @@ export function sync(db: Database): Promise<SyncStatus> {
   return running;
 }
 
+/** Waits for a sync that is still going on. */
+export const syncFinished = async (): Promise<void> => { await running; };
+
 async function runSync(db: Database): Promise<SyncStatus> {
   let message = '';
   try {

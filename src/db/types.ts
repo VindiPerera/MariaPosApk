@@ -1,4 +1,4 @@
-export type SqlValue = string | number | null;
+export type SqlValue = string | number | null | Uint8Array;
 
 /** The few database calls the app uses. Tests provide the same calls on Node's SQLite. */
 export interface SqlDriver {

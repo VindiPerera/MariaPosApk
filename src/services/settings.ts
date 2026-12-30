@@ -50,6 +50,7 @@ export const SETTING_DEFAULTS = {
   sms_credits_remaining: '0',
   waiter_api_enabled: '0',
   waiter_api_pin: '',
+  last_backup_at: '',
   // Mobile only
   barcode_paper: 'a4',
   cloud_auto_sync: '1',

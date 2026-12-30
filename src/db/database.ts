@@ -43,6 +43,11 @@ export class Database {
     });
   }
 
+  /** Runs `task` between writes but outside a transaction, which attaching another database file needs. */
+  alone<T>(task: (driver: SqlDriver) => Promise<T>): Promise<T> {
+    return this.enqueue(() => task(this.driver));
+  }
+
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
     const result = this.queue.then(job);
     this.queue = result.catch(() => undefined);

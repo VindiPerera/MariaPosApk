@@ -15,6 +15,7 @@ export default function SettingsScreen() {
         <Row icon="phone-portrait-outline" title="Waiter phones" subtitle={settings.waiter_api_enabled === '1' ? 'On: waiters can send orders' : 'Off'} onPress={() => router.push('/settings/waiter')} />
       ) : null}
       <Row icon="cloud-outline" title="Cloud sync and SMS" subtitle="Share data between devices" onPress={() => router.push('/settings/cloud')} />
+      <Row icon="save-outline" title="Backup and restore" subtitle={settings.last_backup_at ? `Last backup ${settings.last_backup_at.slice(0, 10)}` : 'No backup yet'} onPress={() => router.push('/settings/backup')} />
       <Row icon="barcode-outline" title="Barcode labels" subtitle="Label size and paper" onPress={() => router.push('/settings/labels')} />
       <Row icon="color-palette-outline" title="Appearance" subtitle="App color" onPress={() => router.push('/settings/appearance')} />
       <Row icon="shield-checkmark-outline" title="License" subtitle="Status and sign-in" onPress={() => router.push('/settings/license')} />

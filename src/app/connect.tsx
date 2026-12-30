@@ -1,3 +1,4 @@
+import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { parseLink, saveWaiterLink } from '@/services/waiterClient';
 import { useApp, useReady } from '@/stores/app';
@@ -18,6 +19,7 @@ export default function ConnectScreen() {
   });
   return (
     <Screen>
+      <StatusBar style="light" />
       <Card title="Connect to the main POS">
         <Body>Join the shop’s Wi-Fi. On the main POS, open Settings, Waiter phones, to see the address and PIN.</Body>
         <Field label="Address" placeholder="192.168.1.20" value={address} onChangeText={setAddress} keyboardType="numbers-and-punctuation" autoCapitalize="none" autoCorrect={false} />

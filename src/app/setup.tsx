@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { setUpShop } from '@/services/users';
 import { useApp, useReady } from '@/stores/app';
@@ -26,6 +27,9 @@ export default function SetupScreen() {
   return (
     <Screen centered>
       <Logo />
+      <Card title="Used MariaPoS on a phone before?">
+        <Button title="Restore a backup" variant="secondary" onPress={() => router.push('/restore')} />
+      </Card>
       <Card title="Your shop">
         <Field label="Shop name" {...bind('shopName')} />
         <Choice

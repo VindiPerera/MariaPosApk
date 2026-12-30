@@ -30,6 +30,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@testing-library/react-native": "~14.2.0",
     "@types/jest": "30.0.0",
     "@types/node": "^26.0.0",
     "@types/react": "~19.3.0",
@@ -53,13 +54,13 @@
       "<rootDir>/jest.setup.js"
     ],
     "testMatch": [
-      "**/__tests__/**/*.test.ts"
+      "**/__tests__/**/*.test.ts?(x)"
     ],
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/src/$1"
     },
     "transformIgnorePatterns": [
-      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@noble))"
+      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|standard-navigation|@noble))"
     ]
   },
   "expo": {

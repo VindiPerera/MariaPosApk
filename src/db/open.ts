@@ -1,26 +1,66 @@
-import { getRandomBytesAsync } from 'expo-crypto';
+import { getRandomBytesAsync, randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
 import { Database } from './database';
 import { migrate } from './migrations';
-import type { SqlDriver } from './types';
+import type { SqlDriver, SqlValue } from './types';
 
-const DB_NAME = 'mariapos.db';
+const FIRST_NAME = 'mariapos.db';
 const KEY_NAME = 'db_key';
+/** Which file is in use. A restore builds a new file and then changes only this, so it can never stop halfway. */
+const FILE_NAME = 'db_name';
 
-let opening: Promise<Database> | null = null;
+interface Open { db: Database; close: () => Promise<void>; name: string }
+let opening: Promise<Open> | null = null;
 
 /** Opens the encrypted database once and shares it. A failed attempt can be retried. */
-export function openDatabase(): Promise<Database> {
-  opening ??= open().catch((error) => {
+export async function openDatabase(): Promise<Database> {
+  opening ??= activeName().then(connect).catch((error) => {
     opening = null;
     throw error;
   });
-  return opening;
+  return (await opening).db;
 }
 
-async function open(): Promise<Database> {
-  const connection = await SQLite.openDatabaseAsync(DB_NAME);
+const activeName = async () => (await SecureStore.getItemAsync(FILE_NAME)) ?? FIRST_NAME;
+
+/**
+ * Makes a second database next to the one in use, which is not touched. `fill` creates the file and `finish` gets it
+ * opened and up to date. Returns its name for switchDatabase().
+ */
+export async function buildDatabase(fill: (path: string, key: string) => Promise<void>, finish: (db: Database) => Promise<void>): Promise<string> {
+  const name = `mariapos-${randomUUID()}.db`;
+  try {
+    await fill(`${SQLite.defaultDatabaseDirectory}/${name}`, `x'${await databaseKey()}'`);
+    const fresh = await connect(name);
+    try { await finish(fresh.db); } finally { await fresh.close(); }
+    return name;
+  } catch (error) {
+    await SQLite.deleteDatabaseAsync(name).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Uses the new database from now on and removes the old one. If the new one does not open, the old one stays. */
+export async function switchDatabase(name: string): Promise<void> {
+  await openDatabase();
+  const old = await opening!;
+  opening = null;
+  await old.close();
+  await SecureStore.setItemAsync(FILE_NAME, name);
+  try {
+    await openDatabase();
+  } catch (error) {
+    await SecureStore.setItemAsync(FILE_NAME, old.name);
+    await SQLite.deleteDatabaseAsync(name).catch(() => undefined);
+    throw error;
+  }
+  // A leftover file is encrypted and does no harm
+  await SQLite.deleteDatabaseAsync(old.name).catch(() => undefined);
+}
+
+async function connect(name: string): Promise<Open> {
+  const connection = await SQLite.openDatabaseAsync(name);
   try {
     // Without SQLCipher, PRAGMA key is silently ignored and the data would be stored unencrypted
     if (!(await connection.getFirstAsync('PRAGMA cipher_version'))) {
@@ -37,7 +77,7 @@ async function open(): Promise<Database> {
     );
     const db = new Database(toDriver(connection));
     await migrate(db);
-    return db;
+    return { db, name, close: () => connection.closeAsync() };
   } catch (error) {
     await connection.closeAsync().catch(() => undefined);
     throw error;
@@ -58,7 +98,7 @@ function toDriver(connection: SQLite.SQLiteDatabase): SqlDriver {
   return {
     exec: (sql) => connection.execAsync(sql),
     run: (sql, params = []) => connection.runAsync(sql, params),
-    get: <T>(sql: string, params: (string | number | null)[] = []) => connection.getFirstAsync<T>(sql, params),
-    all: <T>(sql: string, params: (string | number | null)[] = []) => connection.getAllAsync<T>(sql, params),
+    get: <T>(sql: string, params: SqlValue[] = []) => connection.getFirstAsync<T>(sql, params),
+    all: <T>(sql: string, params: SqlValue[] = []) => connection.getAllAsync<T>(sql, params),
   };
 }

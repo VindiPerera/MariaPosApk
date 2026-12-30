@@ -40,6 +40,7 @@ npm run lint
 6. Expenses (also repeating), bank and cash, cheques, 10 reports with print/PDF/CSV (done; not yet tried on a phone)
 7. Cloud sync, SMS, barcode labels, waiter phones (done; not yet tried on phones, a printer or the live cloud)
 8. Release: own signing key, release script, error page (done; must be tried on a phone before shops get it)
+9. Backup and restore with a password (done; not yet tried on a phone)
 
 ## Code
 
@@ -54,6 +55,9 @@ All writes go through `Database.write()` or `Database.run()`. Inside `write()`, 
   `applyRemoteStock()` does it for changes from other devices
 - `src/services/sync` talks to the cloud panel's `/api/sync` and `/api/*/changes`. Stock travels as changes, never as a
   total. A request must always have the `stock_history` key, or the panel overwrites its stock.
+- `src/services/backup.ts` writes one SQLCipher file with the shop's password. A restore builds a new database file and
+  then only changes which file is used (`src/db/open.ts`). The phone keeps its own license and gets a new bill prefix,
+  because the cloud tells sales apart by bill number.
 - `modules/lan` is our own native code: a small HTTP server and client for waiters' phones on the shop's Wi-Fi.
   `waiterServer.ts` answers the same addresses as the desktop's `local_server.py`.
 - Anything that changes the open order goes through the queue in `src/stores/cart.ts`, so a cashier and a waiter
