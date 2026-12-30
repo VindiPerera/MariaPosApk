@@ -105,7 +105,7 @@ export default function ProductScreen() {
     <Screen>
       <Stack.Screen options={{ title: id ? 'Edit product' : 'Add product' }} />
       <Card>
-        <Field label="Product name" {...text('name')} />
+        <Field label="Product name" required {...text('name')} />
         <Choice
           label="Category" value={form.category} onChange={(category) => change({ category })}
           options={[{ value: '', label: 'None' }, ...categories.map((c) => ({ value: String(c.id), label: c.name }))]}
@@ -119,7 +119,7 @@ export default function ProductScreen() {
         ) : null}
       </Card>
       <Card title={form.variants ? 'Values for new variants' : 'Price'}>
-        <Field label="Selling price" keyboardType="decimal-pad" {...text('price')} />
+        <Field label="Selling price" required keyboardType="decimal-pad" {...text('price')} />
         <Field label="Cost" keyboardType="decimal-pad" {...text('cost')} />
         <Field label="Wholesale price (optional)" keyboardType="decimal-pad" {...text('wholesale')} />
         <Field label="Minimum stock" keyboardType="decimal-pad" {...text('minStock')} />

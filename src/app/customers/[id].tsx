@@ -54,7 +54,7 @@ export default function CustomerScreen() {
         <Row icon="card-outline" title="Credit and payments" onPress={() => router.push(`/credit/${customer.id}`)} />
       ) : null}
       <Card title="Details">
-        <Field label="Name" {...bind('name')} />
+        <Field label="Name" required {...bind('name')} />
         <Field label="Phone" keyboardType="phone-pad" {...bind('phone')} />
         <Field label="Email (optional)" keyboardType="email-address" autoCapitalize="none" {...bind('email')} />
         <Field label="Address (optional)" multiline {...bind('address')} />

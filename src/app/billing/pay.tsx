@@ -88,11 +88,11 @@ export default function PayScreen() {
         {method === 'cash' ? (
           <Field label="Cash received" hint="Leave empty for the exact amount" value={received} onChangeText={setReceived} keyboardType="decimal-pad" />
         ) : null}
-        {method === 'bank_transfer' ? <Field label="Transfer reference" value={reference} onChangeText={setReference} /> : null}
+        {method === 'bank_transfer' ? <Field label="Transfer reference" required value={reference} onChangeText={setReference} /> : null}
         {method === 'cheque' ? (
           <>
-            <Field label="Cheque number" value={cheque.number} onChangeText={(number) => setCheque({ ...cheque, number })} />
-            <Field label="Bank" value={cheque.bank} onChangeText={(bank) => setCheque({ ...cheque, bank })} />
+            <Field label="Cheque number" required value={cheque.number} onChangeText={(number) => setCheque({ ...cheque, number })} />
+            <Field label="Bank" required value={cheque.bank} onChangeText={(bank) => setCheque({ ...cheque, bank })} />
             <Field label="Cheque date" value={cheque.date} onChangeText={(date) => setCheque({ ...cheque, date })} />
           </>
         ) : null}
@@ -105,7 +105,7 @@ export default function PayScreen() {
       </Card>
       <Card title={method === 'credit' ? 'Customer (needed for credit)' : 'Customer (optional)'}>
         <Field label="Phone" value={customer.phone} onChangeText={(phone) => cart.set({ customer: { ...customer, phone } })} keyboardType="phone-pad" />
-        <Field label="Name" value={customer.name} onChangeText={(name) => cart.set({ customer: { ...customer, name } })} />
+        <Field label="Name" required={method === 'credit'} value={customer.name} onChangeText={(name) => cart.set({ customer: { ...customer, name } })} />
         {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
           <Row key={c.id} icon="person-outline" title={c.name} subtitle={c.phone ?? ''} onPress={() => cart.set({ customer: { name: c.name, phone: c.phone ?? '' } })} />
         ))}

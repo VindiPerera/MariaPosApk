@@ -39,7 +39,7 @@ export default function ReturnsScreen() {
           <>
             <Card title="New return or exchange">
               <Button title="Scan the bill" onPress={() => setScanning(true)} />
-              <Field label="Bill number" value={invoice} onChangeText={setInvoice} autoCapitalize="characters" autoCorrect={false} onSubmitEditing={() => void start(invoice)} />
+              <Field label="Bill number" required value={invoice} onChangeText={setInvoice} autoCapitalize="characters" autoCorrect={false} onSubmitEditing={() => void start(invoice)} />
               <Message text={finding.error} />
               <Button title="Find the bill" variant="secondary" busy={finding.busy} onPress={() => void start(invoice)} />
             </Card>

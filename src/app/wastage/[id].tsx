@@ -63,7 +63,7 @@ export default function WastageEntryScreen() {
         </Card>
       )}
       <Card>
-        <Field label="Quantity" value={quantity} onChangeText={setQuantity} keyboardType="decimal-pad" />
+        <Field label="Quantity" required value={quantity} onChangeText={setQuantity} keyboardType="decimal-pad" />
         <Choice label="Reason" value={reason} options={REASONS} onChange={setReason} />
         <Field label="Notes (optional)" value={notes} onChangeText={setNotes} />
       </Card>

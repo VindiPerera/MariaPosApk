@@ -87,7 +87,7 @@ function RevertSheet({ onRevert, onClose }: { onRevert: (method: RefundMethod, r
     <Sheet title="Revert the whole bill?" onClose={onClose}>
       <Body>Everything goes back into stock and the customer gets the full amount back. This cannot be undone.</Body>
       <Choice label="Pay back by" value={method} options={REFUND_METHODS} onChange={setMethod} />
-      <Field label="Reason" value={reason} onChangeText={setReason} />
+      <Field label="Reason" required value={reason} onChangeText={setReason} />
       <Message text={error} />
       <Button title="Revert bill" variant="danger" busy={busy} onPress={() => run(async () => { await onRevert(method, reason); onClose(); })} />
     </Sheet>

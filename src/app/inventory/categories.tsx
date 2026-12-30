@@ -20,7 +20,7 @@ export default function CategoriesScreen() {
   return (
     <Screen>
       <Card title={editing ? 'Edit category' : 'Add category'}>
-        <Field label="Name" value={name} onChangeText={setName} />
+        <Field label="Name" required value={name} onChangeText={setName} />
         <Message text={error} />
         <Button title="Save" busy={busy} onPress={() => finish(() => saveCategory(db, actor, name, editing))} />
         {editing ? (

@@ -83,7 +83,7 @@ function ReturnItems() {
         {refund.offCredit > 0 ? <AmountRow label="To pay back" amount={refund.payOut} /> : null}
         {bill.charges > 0 ? <Body>Service, delivery and takeaway charges are not paid back.</Body> : null}
         {exchange ? null : <Choice label="Pay back by" value={method} options={REFUND_METHODS} onChange={setMethod} />}
-        <Field label="Reason" value={reason} onChangeText={setReason} />
+        <Field label="Reason" required value={reason} onChangeText={setReason} />
         <Body>The items go back into stock. If they are damaged, remove them afterwards in Inventory, Adjust stock.</Body>
       </Card>
       <Card title="Exchange">
@@ -101,7 +101,7 @@ function ReturnItems() {
             <AmountRow label="Returned items" amount={-refund.payOut} />
             <AmountRow label={toPay < 0 ? 'Give back in cash' : 'Customer pays'} amount={Math.abs(toPay)} strong />
             {toPay > 0.005 ? <Choice label="Paid by" value={method} options={REFUND_METHODS} onChange={setMethod} /> : null}
-            {toPay > 0.005 && method === 'bank_transfer' ? <Field label="Transfer reference" value={reference} onChangeText={setReference} /> : null}
+            {toPay > 0.005 && method === 'bank_transfer' ? <Field label="Transfer reference" required value={reference} onChangeText={setReference} /> : null}
           </>
         ) : null}
       </Card>

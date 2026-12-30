@@ -53,11 +53,11 @@ export default function UserScreen() {
     <Screen>
       <Stack.Screen options={{ title: id ? 'Edit user' : 'Add user' }} />
       <Card>
-        <Field label="Full name" value={form.full_name} onChangeText={(full_name) => change({ full_name })} />
-        <Field label="Username" value={form.username} onChangeText={(username) => change({ username })} autoCapitalize="none" autoCorrect={false} />
+        <Field label="Full name" required value={form.full_name} onChangeText={(full_name) => change({ full_name })} />
+        <Field label="Username" required value={form.username} onChangeText={(username) => change({ username })} autoCapitalize="none" autoCorrect={false} />
         <Field label="Email (optional)" value={form.email} onChangeText={(email) => change({ email })} autoCapitalize="none" keyboardType="email-address" />
         <Field
-          label={id ? 'New password' : 'Password'} value={form.password} onChangeText={(password) => change({ password })}
+          label={id ? 'New password' : 'Password'} required={!id} value={form.password} onChangeText={(password) => change({ password })}
           secureTextEntry autoCapitalize="none" hint={id ? 'Leave empty to keep the current password' : 'At least 6 characters'}
         />
         <Choice

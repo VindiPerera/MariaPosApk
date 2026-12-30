@@ -45,8 +45,8 @@ export function VariantsEditor({ variants, onChange, defaults }: {
         <Body>Example: name “Size”, values “S, M, L”. Add a second option to get every combination.</Body>
         {options.map((option, i) => (
           <Card key={i}>
-            <Field label={`Option ${i + 1} name`} value={option.name} onChangeText={(name) => setOption(i, { name })} />
-            <Field label="Values, separated by commas" value={option.values} onChangeText={(values) => setOption(i, { values })} />
+            <Field label={`Option ${i + 1} name`} required value={option.name} onChangeText={(name) => setOption(i, { name })} />
+            <Field label="Values, separated by commas" required value={option.values} onChangeText={(values) => setOption(i, { values })} />
           </Card>
         ))}
         {options.length < 5 ? <Button title="Add another option" variant="secondary" onPress={() => setOptions([...options, OPTION])} /> : null}
@@ -55,7 +55,7 @@ export function VariantsEditor({ variants, onChange, defaults }: {
       </Card>
       {variants.map((variant, i) => (
         <Card key={variant.id ?? pathLabel(variant.path)} title={pathLabel(variant.path)}>
-          <Field label="Price" value={variant.price} onChangeText={(price) => setVariant(i, { price })} keyboardType="decimal-pad" />
+          <Field label="Price" required value={variant.price} onChangeText={(price) => setVariant(i, { price })} keyboardType="decimal-pad" />
           <Field label="Cost" value={variant.cost} onChangeText={(cost) => setVariant(i, { cost })} keyboardType="decimal-pad" />
           <Field label="Wholesale price (optional)" value={variant.wholesale_price} onChangeText={(wholesale_price) => setVariant(i, { wholesale_price })} keyboardType="decimal-pad" />
           <Field label="Barcode" hint="Leave empty to make one" value={variant.barcode} onChangeText={(barcode) => setVariant(i, { barcode })} keyboardType="number-pad" />

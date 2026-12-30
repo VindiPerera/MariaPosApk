@@ -35,10 +35,10 @@ export default function ForgotPasswordScreen() {
       ) : owner ? (
         <Card title="Set a new password">
           <Body>The owner of the shop must confirm this with the license password for “{owner}”. This needs the internet.</Body>
-          <Field label="License password" secureTextEntry {...bind('license')} />
-          <Field label="Username to change" autoCorrect={false} {...bind('username')} />
-          <Field label="New password" secureTextEntry hint="At least 6 characters" {...bind('next')} />
-          <Field label="Repeat new password" secureTextEntry {...bind('repeat')} />
+          <Field label="License password" required secureTextEntry {...bind('license')} />
+          <Field label="Username to change" required autoCorrect={false} {...bind('username')} />
+          <Field label="New password" required secureTextEntry hint="At least 6 characters" {...bind('next')} />
+          <Field label="Repeat new password" required secureTextEntry {...bind('repeat')} />
           <Message text={error} />
           <Button title="Change password" onPress={submit} busy={busy} />
         </Card>

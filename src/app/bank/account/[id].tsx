@@ -39,7 +39,7 @@ export default function AccountFormScreen() {
       <Stack.Screen options={{ title: id ? 'Account details' : 'Add account' }} />
       <Card>
         <Choice label="Kind" value={form.account_type} options={TYPES} onChange={(account_type) => setTyped({ ...typed, account_type })} />
-        <Field label="Account name" {...bind('name')} />
+        <Field label="Account name" required {...bind('name')} />
         <Field label="Opening balance" hint="The money in it before the first entry here" keyboardType="decimal-pad" {...bind('opening')} />
         <Toggle label="The opening balance is below zero (overdraft)" value={form.overdrawn} onChange={(overdrawn) => setTyped({ ...typed, overdrawn })} />
         {form.account_type === 'bank' ? (

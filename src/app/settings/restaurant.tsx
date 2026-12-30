@@ -33,7 +33,7 @@ export default function RestaurantSettings() {
             <Toggle label="Table service" {...toggle('table_management_enabled')} />
             {values.table_management_enabled === '1' ? (
               <Field
-                label="Number of tables" keyboardType="number-pad" maxLength={3}
+                label="Number of tables" required keyboardType="number-pad" maxLength={3}
                 hint="A table with an open order is never removed" {...bind('restaurant_table_count')}
               />
             ) : null}
@@ -62,7 +62,7 @@ export default function RestaurantSettings() {
                     options={[{ value: 'pct', label: 'Percent (%)' }, { value: 'flat', label: 'Fixed amount' }]}
                     onChange={(value) => set(`${key}_charge_type`, value)}
                   />
-                  <Field label="Amount" keyboardType="decimal-pad" {...bind(`${key}_charge_value`)} />
+                  <Field label="Amount" required keyboardType="decimal-pad" {...bind(`${key}_charge_value`)} />
                 </>
               ) : null}
             </Card>

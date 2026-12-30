@@ -35,9 +35,9 @@ export default function LoginScreen() {
     <Screen centered>
       <Logo />
       <Card title={settings.bill_name || 'Sign in'}>
-        <Field label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
+        <Field label="Username" required value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
         <Field
-          label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
+          label="Password" required value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
           returnKeyType="go" onSubmitEditing={submit}
         />
         <Message text={error} />

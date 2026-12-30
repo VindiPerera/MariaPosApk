@@ -46,9 +46,9 @@ export default function ExpenseScreen() {
     <Screen>
       <Stack.Screen options={{ title: id ? 'Edit expense' : 'Add expense' }} />
       <Card>
-        <Field label="What is it for?" value={form.description} onChangeText={(description) => set({ description })} />
-        <Field label="Amount" value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
-        <Field label="Date" placeholder="YYYY-MM-DD" value={form.date} onChangeText={(date) => set({ date })} />
+        <Field label="What is it for?" required value={form.description} onChangeText={(description) => set({ description })} />
+        <Field label="Amount" required value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
+        <Field label="Date" required placeholder="YYYY-MM-DD" value={form.date} onChangeText={(date) => set({ date })} />
         <Choice
           label="Category" value={form.category} onChange={(category) => set({ category })}
           options={[{ value: '', label: 'None' }, ...data.categories.map((c) => ({ value: String(c.id), label: c.name }))]}

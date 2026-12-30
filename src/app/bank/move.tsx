@@ -43,8 +43,8 @@ export default function MoveMoneyScreen() {
       <Card>
         <Choice label="From" value={from} options={options} onChange={setFrom} />
         <Choice label="To" value={to} options={options} onChange={setTo} />
-        <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-        {usesTill ? null : <Field label="Date" placeholder="YYYY-MM-DD" value={day} onChangeText={setDay} />}
+        <Field label="Amount" required value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+        {usesTill ? null : <Field label="Date" required placeholder="YYYY-MM-DD" value={day} onChangeText={setDay} />}
         <Field label="Slip or reference number (optional)" value={reference} onChangeText={setReference} />
         <Field label="Note (optional)" value={description} onChangeText={setDescription} />
       </Card>

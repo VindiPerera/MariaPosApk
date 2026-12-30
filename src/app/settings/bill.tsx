@@ -13,7 +13,7 @@ export default function BillSettings() {
   return (
     <Screen>
       <Card title="Shop details">
-        <Field label="Business name" {...bind('bill_name')} />
+        <Field label="Business name" required {...bind('bill_name')} />
         <Field label="Address" multiline {...bind('bill_address')} />
         <Field label="Phone 1" keyboardType="phone-pad" {...bind('bill_phone')} />
         <Field label="Phone 2 (optional)" keyboardType="phone-pad" {...bind('bill_phone2')} />

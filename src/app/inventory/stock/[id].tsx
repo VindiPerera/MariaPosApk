@@ -42,8 +42,8 @@ export default function StockScreen() {
       <Card>
         <Choice label="Change" value={direction} options={DIRECTIONS} onChange={setDirection} />
         {direction === 'remove' ? <Choice label="Why" value={removal} options={REMOVAL_TYPES} onChange={setRemoval} /> : null}
-        <Field label="Quantity" value={quantity} onChangeText={setQuantity} keyboardType="decimal-pad" />
-        <Field label="Reason" value={reason} onChangeText={setReason} />
+        <Field label="Quantity" required value={quantity} onChangeText={setQuantity} keyboardType="decimal-pad" />
+        <Field label="Reason" required value={reason} onChangeText={setReason} />
         <Message text={error} />
         <Button title="Save" onPress={save} busy={busy} />
       </Card>

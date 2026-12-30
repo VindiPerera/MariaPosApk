@@ -21,9 +21,9 @@ export default function PasswordScreen() {
   return (
     <Screen>
       <Card>
-        <Field label="Current password" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" />
-        <Field label="New password" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" hint="At least 6 characters" />
-        <Field label="Repeat new password" value={repeat} onChangeText={setRepeat} secureTextEntry autoCapitalize="none" />
+        <Field label="Current password" required value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" />
+        <Field label="New password" required value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" hint="At least 6 characters" />
+        <Field label="Repeat new password" required value={repeat} onChangeText={setRepeat} secureTextEntry autoCapitalize="none" />
         <Message text={error} />
         <Button title="Change password" onPress={submit} busy={busy} />
       </Card>

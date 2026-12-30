@@ -41,7 +41,7 @@ export default function ShiftsScreen() {
         <>
           <ShiftReport shift={data.current} />
           <Card title="End shift">
-            <Field label="Cash counted in the drawer" value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
+            <Field label="Cash counted in the drawer" required value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
             <Field label="Notes (optional)" value={notes} onChangeText={setNotes} />
             <Message text={error} />
             <Button title="End shift" onPress={close} busy={busy} />

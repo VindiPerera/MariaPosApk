@@ -21,10 +21,10 @@ export function LicenseForm({ title }: { title: string }) {
 
   return (
     <Card title={title}>
-      <Field label="License username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
-      <Field label="License password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
+      <Field label="License username" required value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
+      <Field label="License password" required value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
       {showServer ? (
-        <Field label="Server address" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+        <Field label="Server address" required value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       ) : null}
       <Message text={error} />
       <Button title="Activate" onPress={submit} busy={busy} />

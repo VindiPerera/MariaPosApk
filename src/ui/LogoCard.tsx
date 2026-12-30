@@ -21,8 +21,8 @@ export function LogoCard({ image, onChange, width, height }: { image: string; on
       <Message text={error} />
       {image ? (
         <>
-          <Field label="Logo width (mm)" keyboardType="number-pad" {...width} />
-          <Field label="Logo height (mm)" keyboardType="number-pad" hint="The largest size. The shape of the logo stays the same." {...height} />
+          <Field label="Logo width (mm)" required keyboardType="number-pad" {...width} />
+          <Field label="Logo height (mm)" required keyboardType="number-pad" hint="The largest size. The shape of the logo stays the same." {...height} />
           <Body>Receipt printers have no colors: dark parts print black and light parts stay white. A dark logo on a white background looks best.</Body>
           <Button title="Remove logo" variant="danger" onPress={() => onChange('')} disabled={busy} />
         </>

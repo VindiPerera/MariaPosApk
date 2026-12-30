@@ -35,7 +35,7 @@ export function RestoreForm({ replaces }: { replaces: boolean }) {
       {picked ? (
         <>
           <Body>{picked.name}</Body>
-          <Field label="Backup password" secureTextEntry autoCapitalize="none" value={password} editable={!busy} onChangeText={(text) => { setPassword(text); setInfo(null); }} />
+          <Field label="Backup password" required secureTextEntry autoCapitalize="none" value={password} editable={!busy} onChangeText={(text) => { setPassword(text); setInfo(null); }} />
           {info ? (
             <>
               <Body>{info.shop || 'Backup'}, made {info.created_at.slice(0, 16).replace('T', ' ')}</Body>

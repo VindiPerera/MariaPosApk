@@ -76,7 +76,7 @@ export default function ReceiveScreen() {
       ))}
       <Card title="Delivery">
         <AmountRow label={`Total of ${lines.length} item(s)`} amount={total} strong />
-        <Field label="Received on" placeholder="YYYY-MM-DD" value={date} onChangeText={setDate} />
+        <Field label="Received on" required placeholder="YYYY-MM-DD" value={date} onChangeText={setDate} />
         <Field label="Supplier bill number (optional)" value={reference} onChangeText={setReference} />
         <Field label="Notes (optional)" value={notes} onChangeText={setNotes} />
       </Card>
@@ -123,9 +123,9 @@ function LineSheet({ line, onSave, onRemove, onClose }: {
   });
   return (
     <Sheet title={line.name} onClose={onClose}>
-      <Field label="Quantity" keyboardType="decimal-pad" autoFocus {...bind('quantity')} />
-      <Field label="Cost of one" keyboardType="decimal-pad" {...bind('cost')} />
-      <Field label="Selling price of one" keyboardType="decimal-pad" {...bind('price')} />
+      <Field label="Quantity" required keyboardType="decimal-pad" autoFocus {...bind('quantity')} />
+      <Field label="Cost of one" required keyboardType="decimal-pad" {...bind('cost')} />
+      <Field label="Selling price of one" required keyboardType="decimal-pad" {...bind('price')} />
       <Field label="Lot number (optional)" {...bind('lot')} />
       <Field label="Expiry date (optional)" placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" {...bind('expiry')} />
       <Message text={error} />

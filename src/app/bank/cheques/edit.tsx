@@ -35,10 +35,10 @@ export default function ChequeFormScreen() {
       <Card>
         {id ? null : <Choice label="Kind" value={form.direction} options={DIRECTIONS} onChange={(direction) => setTyped({ ...typed, direction })} />}
         <Field label={form.direction === 'received' ? 'From' : 'To'} {...bind('party')} />
-        <Field label="Cheque number" {...bind('cheque_no')} />
+        <Field label="Cheque number" required={!id} {...bind('cheque_no')} />
         <Field label="Bank (optional)" {...bind('bank_name')} />
-        <Field label="Cheque date" placeholder="YYYY-MM-DD" {...bind('cheque_date')} />
-        {cheque && cheque.source_type !== 'manual' ? null : <Field label="Amount" keyboardType="decimal-pad" {...bind('amount')} />}
+        <Field label="Cheque date" required placeholder="YYYY-MM-DD" {...bind('cheque_date')} />
+        {cheque && cheque.source_type !== 'manual' ? null : <Field label="Amount" required keyboardType="decimal-pad" {...bind('amount')} />}
         <Field label="Notes (optional)" {...bind('notes')} />
       </Card>
       {id ? null : <Message kind="info" text="Cheques from bills, credit payments and suppliers are added by themselves." />}

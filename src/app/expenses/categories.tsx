@@ -17,7 +17,7 @@ export default function ExpenseCategoriesScreen() {
   return (
     <Screen>
       <Card title={editing ? 'Edit category' : 'Add category'}>
-        <Field label="Name" value={name} onChangeText={setName} />
+        <Field label="Name" required value={name} onChangeText={setName} />
         <Message text={error} />
         <Button title="Save" busy={busy} onPress={() => finish(() => saveExpenseCategory(db, user, name, editing))} />
         {editing ? (

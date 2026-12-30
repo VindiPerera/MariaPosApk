@@ -21,8 +21,8 @@ export function ApprovalSheet({ permission, reason, onApproved, onClose }: {
   return (
     <Sheet title="Manager approval" onClose={onClose}>
       <Body>{reason}. A manager must type their login to allow it.</Body>
-      <Field label="Manager username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
-      <Field label="Manager password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" onSubmitEditing={submit} />
+      <Field label="Manager username" required value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
+      <Field label="Manager password" required value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" onSubmitEditing={submit} />
       <Message text={error} />
       <Button title="Approve" onPress={submit} busy={busy} />
     </Sheet>

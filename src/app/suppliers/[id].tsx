@@ -53,12 +53,12 @@ export default function SupplierScreen() {
             <>
               {split.fields}
               {split.usesCash ? <Toggle label="Cash taken from the drawer" value={payment.fromDrawer} onChange={(fromDrawer) => setPayment({ ...payment, fromDrawer })} /> : null}
-              {split.usesCheque ? <Field label="Cheque date" placeholder="YYYY-MM-DD" value={payment.chequeDate} onChangeText={(chequeDate) => setPayment({ ...payment, chequeDate })} /> : null}
+              {split.usesCheque ? <Field label="Cheque date" required placeholder="YYYY-MM-DD" value={payment.chequeDate} onChangeText={(chequeDate) => setPayment({ ...payment, chequeDate })} /> : null}
               <Field label="Payment note (optional)" value={payment.notes} onChangeText={(notes) => setPayment({ ...payment, notes })} />
             </>
           ) : (
             <>
-              <SupplierPaymentFields value={payment} onChange={setPayment} amountLabel="Amount" hint={`Up to ${money(supplier.owed)}. The oldest delivery is paid first.`} />
+              <SupplierPaymentFields value={payment} onChange={setPayment} amountLabel="Amount" amountRequired hint={`Up to ${money(supplier.owed)}. The oldest delivery is paid first.`} />
               <HalfOrFull owed={supplier.owed} onChange={(amount) => setPayment({ ...payment, amount })} />
             </>
           )}

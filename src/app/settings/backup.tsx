@@ -44,8 +44,8 @@ export default function BackupSettings() {
           </>
         ) : (
           <>
-            <Field label="Backup password" hint={`At least ${MIN_BACKUP_PASSWORD} characters. Write it down: without it, nobody can open the backup.`} secureTextEntry autoCapitalize="none" value={password} onChangeText={setPassword} />
-            <Field label="Repeat password" secureTextEntry autoCapitalize="none" value={repeat} onChangeText={setRepeat} />
+            <Field label="Backup password" required hint={`At least ${MIN_BACKUP_PASSWORD} characters. Write it down: without it, nobody can open the backup.`} secureTextEntry autoCapitalize="none" value={password} onChangeText={setPassword} />
+            <Field label="Repeat password" required secureTextEntry autoCapitalize="none" value={repeat} onChangeText={setRepeat} />
             <Button title="Make backup" busy={busy} onPress={make} />
           </>
         )}

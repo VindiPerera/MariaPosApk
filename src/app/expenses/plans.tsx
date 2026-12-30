@@ -32,13 +32,13 @@ export default function PlansScreen() {
   return (
     <Screen>
       <Card title="Add a repeating expense">
-        <Field label="What is it for?" value={form.description} onChangeText={(description) => set({ description })} />
-        <Field label="Amount each time" value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
+        <Field label="What is it for?" required value={form.description} onChangeText={(description) => set({ description })} />
+        <Field label="Amount each time" required value={form.amount} onChangeText={(amount) => set({ amount })} keyboardType="decimal-pad" />
         <Choice label="Repeats" value={form.range} options={RANGE_TYPES} onChange={(range) => set({ range })} />
-        <Field label="First day" placeholder="YYYY-MM-DD" value={form.date} onChangeText={(date) => set({ date })} />
+        <Field label="First day" required placeholder="YYYY-MM-DD" value={form.date} onChangeText={(date) => set({ date })} />
         {form.range === 'custom'
-          ? <Field label="Last day" placeholder="YYYY-MM-DD" value={form.endDate} onChangeText={(endDate) => set({ endDate })} />
-          : <Field label="How many times" value={form.periods} onChangeText={(periods) => set({ periods })} keyboardType="number-pad" />}
+          ? <Field label="Last day" required placeholder="YYYY-MM-DD" value={form.endDate} onChangeText={(endDate) => set({ endDate })} />
+          : <Field label="How many times" required value={form.periods} onChangeText={(periods) => set({ periods })} keyboardType="number-pad" />}
         <Choice
           label="Category" value={form.category} onChange={(category) => set({ category })}
           options={[{ value: '', label: 'None' }, ...(data?.categories ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}

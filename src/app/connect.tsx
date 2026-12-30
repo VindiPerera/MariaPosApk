@@ -22,8 +22,8 @@ export default function ConnectScreen() {
       <StatusBar style="light" />
       <Card title="Connect to the main POS">
         <Body>Join the shop’s Wi-Fi. On the main POS, open Settings, Waiter phones, to see the address and PIN.</Body>
-        <Field label="Address" placeholder="192.168.1.20" value={address} onChangeText={setAddress} keyboardType="numbers-and-punctuation" autoCapitalize="none" autoCorrect={false} />
-        <Field label="PIN" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry />
+        <Field label="Address" required placeholder="192.168.1.20" value={address} onChangeText={setAddress} keyboardType="numbers-and-punctuation" autoCapitalize="none" autoCorrect={false} />
+        <Field label="PIN" required value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry />
         <Message text={error} />
         <Button title="Connect" onPress={save} busy={busy} />
       </Card>

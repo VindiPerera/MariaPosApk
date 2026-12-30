@@ -37,8 +37,8 @@ export default function EntryScreen() {
       <Stack.Screen options={{ title: id ? 'Edit entry' : 'Add entry' }} />
       <Card>
         <Choice label="Kind" value={form.type} options={TYPES} onChange={(type) => setTyped({ ...typed, type })} />
-        <Field label="Amount" value={form.amount} onChangeText={(amount) => setTyped({ ...typed, amount })} keyboardType="decimal-pad" />
-        <Field label="Date" placeholder="YYYY-MM-DD" value={form.day} onChangeText={(day) => setTyped({ ...typed, day })} />
+        <Field label="Amount" required value={form.amount} onChangeText={(amount) => setTyped({ ...typed, amount })} keyboardType="decimal-pad" />
+        <Field label="Date" required placeholder="YYYY-MM-DD" value={form.day} onChangeText={(day) => setTyped({ ...typed, day })} />
         <Field label="Slip or reference number (optional)" value={form.reference} onChangeText={(reference) => setTyped({ ...typed, reference })} />
         <Field label="Note (optional)" value={form.description} onChangeText={(description) => setTyped({ ...typed, description })} />
       </Card>

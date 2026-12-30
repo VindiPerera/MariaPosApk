@@ -10,18 +10,18 @@ export const toPayment = (form: PaymentForm): SupplierPayment => ({
   ...form, amount: parseNumber(form.amount, 'Amount', 999_999_999), chequeDate: form.chequeDate.trim(),
 });
 
-export function SupplierPaymentFields({ value, onChange, amountLabel, hint }: {
-  value: PaymentForm; onChange: (value: PaymentForm) => void; amountLabel: string; hint?: string;
+export function SupplierPaymentFields({ value, onChange, amountLabel, hint, amountRequired }: {
+  value: PaymentForm; onChange: (value: PaymentForm) => void; amountLabel: string; hint?: string; amountRequired?: boolean;
 }) {
   return (
     <>
-      <Field label={amountLabel} hint={hint} value={value.amount} onChangeText={(amount) => onChange({ ...value, amount })} keyboardType="decimal-pad" />
+      <Field label={amountLabel} required={amountRequired} hint={hint} value={value.amount} onChangeText={(amount) => onChange({ ...value, amount })} keyboardType="decimal-pad" />
       <Choice label="Paid by" value={value.method} options={SETTLE_METHODS} onChange={(method) => onChange({ ...value, method })} />
       {value.method === 'cash' ? (
         <Toggle label="Cash taken from the drawer" value={value.fromDrawer} onChange={(fromDrawer) => onChange({ ...value, fromDrawer })} />
       ) : null}
       {value.method === 'cheque' ? (
-        <Field label="Cheque date" placeholder="YYYY-MM-DD" value={value.chequeDate} onChangeText={(chequeDate) => onChange({ ...value, chequeDate })} />
+        <Field label="Cheque date" required placeholder="YYYY-MM-DD" value={value.chequeDate} onChangeText={(chequeDate) => onChange({ ...value, chequeDate })} />
       ) : null}
       <Field label="Payment note (optional)" value={value.notes} onChangeText={(notes) => onChange({ ...value, notes })} />
     </>

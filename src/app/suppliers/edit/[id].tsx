@@ -30,7 +30,7 @@ export default function SupplierFormScreen() {
     <Screen>
       <Stack.Screen options={{ title: id ? 'Edit supplier' : 'Add supplier' }} />
       <Card>
-        <Field label="Supplier name" {...bind('name')} />
+        <Field label="Supplier name" required {...bind('name')} />
         <Field label="Contact person (optional)" {...bind('contact_person')} />
         <Field label="Phone (optional)" keyboardType="phone-pad" {...bind('phone')} />
         <Field label="Email (optional)" keyboardType="email-address" autoCapitalize="none" {...bind('email')} />

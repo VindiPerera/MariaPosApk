@@ -48,7 +48,7 @@ export default function ChequeScreen() {
           <Row icon="create-outline" title="Edit details" onPress={() => router.push(`/bank/cheques/edit?id=${id}`)} />
           <Card title={received ? 'The cheque passed' : 'The bank paid it'}>
             <Choice label={received ? 'Money goes into' : 'Money comes out of'} value={account} onChange={setChosen} options={accounts.map((a) => ({ value: String(a.id), label: a.name }))} />
-            <Field label="Date" placeholder="YYYY-MM-DD" value={day} onChangeText={setDay} />
+            <Field label="Date" required placeholder="YYYY-MM-DD" value={day} onChangeText={setDay} />
             <Message text={error} />
             <Button title="Mark as passed" busy={busy} onPress={then(() => passCheque(db, user, id, Number(account), day.trim()))} />
           </Card>
@@ -90,7 +90,7 @@ function ReturnSheet({ received, onSave, onClose }: { received: boolean; onSave:
   return (
     <Sheet title={received ? 'Cheque returned unpaid?' : 'Cancel this cheque?'} onClose={onClose}>
       <Body>No money moves. The bill or payment it was for still counts as paid, so {received ? 'ask the customer' : 'pay the supplier'} for it separately.</Body>
-      <Field label="Reason" value={reason} onChangeText={setReason} />
+      <Field label="Reason" required value={reason} onChangeText={setReason} />
       <Message text={error} />
       <Button title="Save" variant="danger" busy={busy} onPress={() => run(() => onSave(reason))} />
     </Sheet>

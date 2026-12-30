@@ -49,8 +49,8 @@ function Till() {
       {data ? <Card title="This shift"><AmountRow label="Cash that should be in the drawer" amount={data.summary.expected_cash} strong /></Card> : null}
       <Card title="Add or take cash">
         <Choice label="Type" value={type} options={DIRECTIONS} onChange={setType} />
-        <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-        <Field label="What is it for?" value={note} onChangeText={setNote} />
+        <Field label="Amount" required value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+        <Field label="What is it for?" required value={note} onChangeText={setNote} />
         <Message text={error} />
         <Button title="Save" onPress={save} busy={busy} />
       </Card>

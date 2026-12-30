@@ -40,17 +40,17 @@ export default function LoyaltySettings() {
         <Toggle label="Give points to customers" value={values.loyalty_enabled === '1'} onChange={(on) => set('loyalty_enabled', on ? '1' : '0')} />
         {values.loyalty_enabled === '1' ? (
           <>
-            <Field label={`Points earned for each ${settings.currency_symbol} 1`} hint="Credit sales earn no points" keyboardType="decimal-pad" {...bind('loyalty_earn_rate')} />
-            <Field label={`Points needed for a discount of ${settings.currency_symbol} 1`} keyboardType="decimal-pad" {...bind('loyalty_redeem_rate')} />
+            <Field label={`Points earned for each ${settings.currency_symbol} 1`} required hint="Credit sales earn no points" keyboardType="decimal-pad" {...bind('loyalty_earn_rate')} />
+            <Field label={`Points needed for a discount of ${settings.currency_symbol} 1`} required keyboardType="decimal-pad" {...bind('loyalty_redeem_rate')} />
           </>
         ) : null}
         <Message text={error} />
         <Button title="Save points settings" onPress={save} busy={busy} />
       </Card>
       <Card title="Add a promo code">
-        <Field label="Code" autoCapitalize="characters" autoCorrect={false} {...text('code')} />
+        <Field label="Code" required autoCapitalize="characters" autoCorrect={false} {...text('code')} />
         <Choice label="Discount" value={form.type} options={TYPES} onChange={(type) => setForm({ ...form, type })} />
-        <Field label={form.type === 'pct' ? 'Percent' : 'Amount'} keyboardType="decimal-pad" {...text('value')} />
+        <Field label={form.type === 'pct' ? 'Percent' : 'Amount'} required keyboardType="decimal-pad" {...text('value')} />
         <Field label="How many times it can be used" hint="Leave empty for no limit" keyboardType="number-pad" {...text('limit')} />
         <Field label="First day (optional)" placeholder="YYYY-MM-DD" {...text('from')} />
         <Field label="Last day (optional)" placeholder="YYYY-MM-DD" {...text('to')} />

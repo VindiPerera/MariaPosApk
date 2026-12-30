@@ -22,7 +22,7 @@ export default function TaxesScreen() {
   return (
     <Screen>
       <Card title={id ? 'Edit tax' : 'Add tax'}>
-        <Field label="Name" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
+        <Field label="Name" required value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
         <Field label="Rate (%)" value={form.rate} onChangeText={(rate) => setForm({ ...form, rate })} keyboardType="decimal-pad" />
         <Choice label="On the bill" value={form.split_mode} options={SPLITS} onChange={(split_mode) => setForm({ ...form, split_mode })} />
         <Toggle label="Use for products without a tax" value={form.is_default} onChange={(is_default) => setForm({ ...form, is_default })} />

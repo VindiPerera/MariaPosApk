@@ -32,18 +32,18 @@ export default function SetupScreen() {
         <Button title="Restore a backup" variant="secondary" onPress={() => router.push('/restore')} />
       </Card>
       <Card title="Your shop">
-        <Field label="Shop name" {...bind('shopName')} />
+        <Field label="Shop name" required {...bind('shopName')} />
         <Choice
           label="Type of business" value={kind} onChange={setKind}
           options={BUSINESSES}
         />
-        <Field label="Currency symbol" {...bind('currencySymbol')} />
+        <Field label="Currency symbol" required {...bind('currencySymbol')} />
         <Field label="Currency code" autoCapitalize="characters" maxLength={3} {...bind('currencyCode')} />
       </Card>
       <Card title="Admin login">
-        <Field label="Username" autoCapitalize="none" autoCorrect={false} {...bind('username')} />
-        <Field label="Password" hint="At least 6 characters. Keep it safe." secureTextEntry autoCapitalize="none" {...bind('password')} />
-        <Field label="Repeat password" secureTextEntry autoCapitalize="none" {...bind('repeat')} />
+        <Field label="Username" required autoCapitalize="none" autoCorrect={false} {...bind('username')} />
+        <Field label="Password" required hint="At least 6 characters. Keep it safe." secureTextEntry autoCapitalize="none" {...bind('password')} />
+        <Field label="Repeat password" required secureTextEntry autoCapitalize="none" {...bind('repeat')} />
       </Card>
       <Message text={error} />
       <Button title="Finish setup" onPress={submit} busy={busy} />

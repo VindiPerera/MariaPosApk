@@ -42,16 +42,21 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
 interface FieldProps extends TextInputProps {
   label: string;
   hint?: string;
+  /** Shows a red asterisk after the label. */
+  required?: boolean;
 }
 
-export function Field({ label, hint, secureTextEntry, style, ...input }: FieldProps) {
+export function Field({ label, hint, required, secureTextEntry, style, ...input }: FieldProps) {
   const [hidden, setHidden] = useState(true);
   const [focused, setFocused] = useState(false);
   const accent = useAccent();
   const color = useTextColor();
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.label}>
+        {label}
+        {required ? <Text style={styles.required}> *</Text> : null}
+      </Text>
       <View style={[styles.inputBox, focused && { borderColor: accent }]}>
         <TextInput
           accessibilityLabel={label}
@@ -231,6 +236,7 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
   field: { gap: 6 },
   label: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+  required: { color: colors.danger },
   inputBox: {
     flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: colors.inputBorder,
     borderRadius: 10, backgroundColor: colors.surface,

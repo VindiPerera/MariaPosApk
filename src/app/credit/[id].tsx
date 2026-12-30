@@ -76,7 +76,7 @@ function Credit() {
           <Choice label="Paid by" value={method} options={[...SETTLE_METHODS, { value: 'split', label: 'Split payment' }]} onChange={setMethod} />
           {method === 'split' ? split.fields : (
             <>
-              <Field label="Amount" hint={`Up to ${money(owed)}`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+              <Field label="Amount" required hint={`Up to ${money(owed)}`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
               <HalfOrFull owed={owed} onChange={setAmount} />
             </>
           )}

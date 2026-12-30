@@ -19,7 +19,7 @@ export function QuantitySheet({ title, unit, initial = '', onSave, onClose }: {
   return (
     <Sheet title={title} onClose={onClose}>
       <Field
-        label={unit ? `Quantity (${unit})` : 'Quantity'} value={text} onChangeText={setText} autoFocus selectTextOnFocus
+        label={unit ? `Quantity (${unit})` : 'Quantity'} required value={text} onChangeText={setText} autoFocus selectTextOnFocus
         keyboardType={unit === null ? 'number-pad' : 'decimal-pad'} onSubmitEditing={save}
       />
       <Message text={error} />
