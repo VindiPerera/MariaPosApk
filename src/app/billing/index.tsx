@@ -41,10 +41,10 @@ function Billing() {
   const [weighing, setWeighing] = useState<Sellable | null>(null);
   const { error, run } = useAction({ everyTap: true });
   const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
-  const { data: popular } = useLoad(useCallback(() => listPopular(db), [db]));
+  const { data: popular } = useLoad(useCallback(() => listPopular(db), [db]), { live: true });
   const loadCategories = useCallback(() => listCategories(db), [db]);
-  const { data: products, error: loadError } = useLoad(loadProducts);
-  const { data: categories } = useLoad(loadCategories);
+  const { data: products, error: loadError } = useLoad(loadProducts, { live: true });
+  const { data: categories } = useLoad(loadCategories, { live: true });
 
   const restaurant = settings.restaurant_mode === '1';
   const tables = restaurant && settings.table_management_enabled === '1';

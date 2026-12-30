@@ -16,9 +16,11 @@ import { acceptAccount, getChangedAccount, getSyncStatus, sync } from '@/service
 import { listTaxClasses, saveTaxClass } from '@/services/taxClasses';
 import { localNow } from '@/services/time';
 import { hasUsers, listUsers, setUpShop } from '@/services/users';
+import { describeSync } from '@/stores/sync';
 import { FakeCloud } from './fakeCloud';
 import { createTestDb } from './testDb';
 
+jest.mock('@/db/open', () => ({ openDatabase: jest.fn(), switchDatabase: jest.fn() }));
 const admin: Actor = { id: 1, username: 'owner', role: 'admin', permissions: defaultPermissions('admin') };
 let cloud: FakeCloud;
 let a: Database;
@@ -256,4 +258,47 @@ test('no internet, a failure halfway and another account', async () => {
   expect(await sync(a)).toMatchObject({ ok: false });
   await acceptAccount(a);
   await ok(a);
+});
+
+test('one list that fails does not stop the others, and is downloaded later from where it stopped', async () => {
+  await product(a);
+  await saveCustomer(a, admin, { name: 'Nimal', phone: '0771234567', email: '', address: '', notes: '' });
+  await saveSupplier(a, admin, { name: 'Lanka', contact_person: '', phone: '', email: '', address: '', notes: '' });
+  await ok(a);
+  let broken = 'customers/changes';
+  globalThis.fetch = (async (url: string, init: RequestInit) => (broken && url.includes(broken)
+    ? { status: 500, ok: false, json: async () => ({}) } : cloud.fetch(url, init))) as unknown as typeof fetch;
+  cloud.tick();
+  const status = await sync(b);
+  expect(status).toMatchObject({ ok: false, steps: { push: 'ok', products: 'ok', supplier_credit_bills: 'ok', bank_entries: 'ok' } });
+  expect(status.steps!.customers).toContain('500');
+  expect(status.steps!.customer_credit_bills).toContain('Waits');
+  expect(describeSync(status)).toContain('Needs attention');
+  expect(await stock(b)).toBe(10);
+  expect((await listSuppliers(b)).map((x) => x.name)).toEqual(['Lanka']);
+  const customers = () => b.get('SELECT COUNT(*) AS n FROM customers');
+  expect(await customers()).toEqual({ n: 0 });
+  for (let i = 0; i < 5; i += 1) { cloud.tick(); await sync(b); }
+  broken = '';
+  await ok(b);
+  expect(await customers()).toEqual({ n: 1 });
+  // Without products nothing is saved, because stock depends on them
+  await sell(a, 1);
+  await ok(a);
+  broken = 'products/changes';
+  expect(await sync(b)).toMatchObject({ ok: false, steps: { push: 'ok' } });
+  expect(await stock(b)).toBe(10);
+  broken = '';
+  await ok(b);
+  await everywhere(9);
+});
+
+test('the sync line says how long ago, and what is wrong', () => {
+  const at = '2026-12-30 10:00:00';
+  const now = new Date('2026-12-30T10:00:20').getTime();
+  const good = { at, lastOk: at, ok: true, message: '', steps: { push: 'ok' } };
+  expect(describeSync(good, now)).toBe('Last synced just now');
+  expect(describeSync(good, now + 5 * 60_000)).toBe('Last synced 5 min ago');
+  expect(describeSync(good, now + 30 * 60_000)).toContain('Check the internet');
+  expect(describeSync({ ...good, ok: false, message: 'No internet', steps: { push: 'No internet' } }, now)).toBe('Not synced: No internet');
 });

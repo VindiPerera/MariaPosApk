@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { saveSettings } from '@/services/settings';
-import { acceptAccount, getChangedAccount } from '@/services/sync';
+import { acceptAccount, getChangedAccount, STEP_LABELS } from '@/services/sync';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { describeSync, useSync } from '@/stores/sync';
 import { Body, Button, Card, Message, Screen, Toggle, useAction } from '@/ui/components';
@@ -41,6 +41,14 @@ export default function CloudSettings() {
           </>
         ) : <Button title="Sync now" busy={busy} onPress={() => void run(syncNow)} />}
       </Card>
+      {status?.steps ? (
+        <Card title="What was synced">
+          {Object.entries(STEP_LABELS).map(([key, label]) => {
+            const step = status.steps![key];
+            return step && step !== 'ok' ? <Message key={key} text={`✖  ${label}: ${step}`} /> : <Body key={key}>{step ? '✔' : '—'}  {label}{step ? '' : ': not run'}</Body>;
+          })}
+        </Card>
+      ) : null}
       <Card title="SMS">
         <Body>
           {settings.sms_enabled === '1'

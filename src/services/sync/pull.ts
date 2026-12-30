@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import type { Database } from '@/db/database';
 import type { SqlDriver, SqlValue } from '@/db/types';
 import { addBatch, applyRemoteStock, OPENING_STOCK_TIME } from '../stock';
+import { CloudFault } from '../license';
 import { utcNow } from '../time';
 import { SEED_TIME, type Row } from './push';
 
@@ -13,17 +14,29 @@ const OTHER_KEYS = [
   'supplier_credit_payments', 'customer_credit_bills', 'customer_credit_payments', 'expense_range_plans', 'expenses', 'bank_entries',
   'bank_cheques', 'bank_cheque_events',
 ] as const;
-type Key = (typeof STOCK_KEYS)[number] | (typeof OTHER_KEYS)[number] | 'products';
+/**
+ * Parts that can go wrong without stopping the rest, as on the desktop. Inside one group a row points to rows of the
+ * list before it, so what follows a failed list waits for the next sync as well.
+ */
+const GROUPS: readonly (typeof OTHER_KEYS)[number][][] = [
+  ['customers', 'customer_credit_bills', 'customer_credit_payments'], ['expense_categories', 'expense_range_plans', 'expenses'],
+  ['bank_accounts', 'bank_entries', 'bank_cheques', 'bank_cheque_events'], ['product_suppliers'], ['supplier_credit_bills', 'supplier_credit_payments'],
+];
+/** Products and stock depend on these, so without them nothing is saved. */
+const NEEDED = ['suppliers', 'tax_classes'] as const;
+export type Key = (typeof STOCK_KEYS)[number] | (typeof OTHER_KEYS)[number] | 'products';
 
 export type Fetch = (path: string) => Promise<Record<string, unknown>>;
-export interface Changes { rows: Record<Key, Row[]>; variants: Row | null; serverTime: string }
+/** Lists that could not be downloaded, with the time their next download must start from. */
+export type Late = Partial<Record<Key, string>>;
+export interface Changes { rows: Record<Key, Row[]>; variants: Row | null; serverTime: string; late: Late; steps: Record<string, string> }
 
-/** Downloads everything that changed since `since`. */
-export async function fetchChanges(get: Fetch, since: string): Promise<Changes> {
+/** Downloads everything that changed since `since`. Lists that failed last time start from where they stopped. */
+export async function fetchChanges(get: Fetch, since: string, lateBefore: Late = {}): Promise<Changes> {
   const read = async (key: Key, from: string) => {
     const data = await get(`${key.replace(/_/g, '-')}/changes?since=${encodeURIComponent(from)}`);
     const rows = data[key];
-    if (data.status !== 'ok' || !Array.isArray(rows) || typeof data.server_time !== 'string') throw new Error('The cloud sent an unexpected answer.');
+    if (data.status !== 'ok' || !Array.isArray(rows) || typeof data.server_time !== 'string') throw new CloudFault('The cloud sent an unexpected answer.');
     return { data, rows: rows as Row[], time: data.server_time };
   };
   const readStock = async (from: string) => {
@@ -56,9 +69,29 @@ export async function fetchChanges(get: Fetch, since: string): Promise<Changes> 
     products = await read('products', since);
   }
   rows.products = products.rows;
-  for (const key of OTHER_KEYS) rows[key] = (await read(key, since)).rows;
+  for (const key of NEEDED) rows[key] = (await read(key, since)).rows;
+  const steps: Record<string, string> = Object.fromEntries(['products', ...STOCK_KEYS, ...NEEDED].map((key) => [key, 'ok']));
+  const late: Late = {};
+  for (const group of GROUPS) {
+    let broken = '';
+    for (const key of group) {
+      const from = lateBefore[key] ?? since;
+      if (!broken) {
+        try {
+          rows[key] = (await read(key, from)).rows;
+          steps[key] = 'ok';
+          continue;
+        } catch (error) {
+          if (!(error instanceof CloudFault)) throw error; // no connection, or signed out
+          broken = error.message;
+          steps[key] = broken;
+        }
+      } else steps[key] = 'Waits for the one before it.';
+      late[key] = from;
+    }
+  }
   const settings = products.data.settings;
-  return { rows, variants: settings && typeof settings === 'object' ? (settings as Row) : null, serverTime };
+  return { rows, variants: settings && typeof settings === 'object' ? (settings as Row) : null, serverTime, late, steps };
 }
 
 const text = (value: unknown): string | null => (value === null || value === undefined || value === '' ? null : String(value));
@@ -319,7 +352,7 @@ async function saveDelivery(tx: SqlDriver, session: Row) {
  * Saves the downloaded rows, some at a time so billing never waits long. Stopping halfway is safe: every row
  * can be saved again without changing the result. Returns how many rows could not be saved.
  */
-export async function saveChanges(db: Database, { rows, variants }: Changes): Promise<number> {
+export async function saveChanges(db: Database, { rows, variants }: Pick<Changes, 'rows' | 'variants'>): Promise<number> {
   let failed = 0;
   const each = async (list: Row[], save: Save) => {
     for (let at = 0; at < list.length; at += 100) {

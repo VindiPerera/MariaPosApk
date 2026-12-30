@@ -15,7 +15,7 @@ export default function BankScreen() {
     await refreshCheques(db);
     const [accounts, cheques] = await Promise.all([listAccounts(db), getChequeTotals(db)]);
     return { accounts, cheques };
-  }, [db]));
+  }, [db]), { live: true });
   const due = data?.cheques.reduce((sum, c) => sum + c.due, 0) ?? 0;
   const waiting = data?.cheques.reduce((sum, c) => sum + c.count, 0) ?? 0;
   return (

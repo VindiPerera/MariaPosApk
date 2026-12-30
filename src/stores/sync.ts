@@ -6,6 +6,8 @@ import { useApp } from './app';
 interface SyncStore {
   busy: boolean;
   status: SyncStatus | null;
+  /** Goes up after every sync that worked, so open lists can show what came in. */
+  round: number;
   /** Shows the result of the last sync, also from before the app was closed. */
   loadStatus: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -14,6 +16,7 @@ interface SyncStore {
 export const useSync = create<SyncStore>((set, get) => ({
   busy: false,
   status: null,
+  round: 0,
   loadStatus: async () => {
     const { phase } = useApp.getState();
     if (phase.status === 'ready') set({ status: await getSyncStatus(phase.db) });
@@ -23,8 +26,10 @@ export const useSync = create<SyncStore>((set, get) => ({
     if (phase.status !== 'ready' || get().busy) return;
     set({ busy: true });
     try {
-      set({ status: await sync(phase.db) });
+      const status = await sync(phase.db);
+      set({ status });
       await reload(); // other devices can change settings
+      if (status.steps?.push === 'ok') set({ round: get().round + 1 });
     } finally {
       set({ busy: false });
     }
@@ -47,5 +52,14 @@ export function syncSoon(): void {
   timer = setTimeout(autoSync, 5_000);
 }
 
-export const describeSync = (status: SyncStatus) =>
-  (status.ok ? `Last synced ${status.at.slice(0, 16).replace('T', ' ')}` : `Not synced: ${status.message}`);
+const STALE_MINUTES = 10;
+
+/** One line about the sync, as at the bottom of the desktop's menu. */
+export function describeSync(status: SyncStatus, now = Date.now()): string {
+  if (status.steps && status.steps.push !== 'ok') return `Not synced: ${status.message}`;
+  if (!status.ok) return `Needs attention: ${status.message}`;
+  const minutes = Math.floor((now - new Date(status.at.replace(' ', 'T')).getTime()) / 60_000);
+  if (minutes < 1) return 'Last synced just now';
+  if (minutes < 60) return `Last synced ${minutes} min ago${minutes > STALE_MINUTES ? '. Check the internet' : ''}`;
+  return `Last synced ${status.at.slice(0, 16).replace('T', ' ')}`;
+}
