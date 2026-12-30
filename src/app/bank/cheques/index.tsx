@@ -23,7 +23,7 @@ export default function ChequesScreen() {
     await refreshCheques(db);
     const [cheques, totals] = await Promise.all([listCheques(db, { direction, status, search }, limit), getChequeTotals(db)]);
     return { cheques, totals: totals.find((t) => t.direction === direction) };
-  }, [db, direction, status, search, limit]));
+  }, [db, direction, status, search, limit]), { live: true });
   const today = dayFromToday();
   return (
     <ListPage

@@ -48,10 +48,10 @@ const TILES: Tile[] = [
 export default function HomeScreen() {
   const user = useUser();
   const { db, license, settings } = useReady();
-  const { data: alerts } = useLoad(useCallback(() => getAlerts(db, user), [db, user]));
+  const { data: alerts } = useLoad(useCallback(() => getAlerts(db, user), [db, user]), { live: true });
   const signOut = useApp((s) => s.signOut);
   const accent = useAccent();
-  const status = useSync((s) => s.status);
+  const { status, busy, syncNow } = useSync();
   const tiles = TILES.filter(({ needs, restaurant, option }) =>
     (!restaurant || settings.restaurant_mode === '1') && (!option || settings[option] === '1')
     && (!needs || (needs === 'admin' ? user.role === 'admin' : can(user, needs))));
@@ -68,9 +68,14 @@ export default function HomeScreen() {
         <Body>
           {ROLE_LABELS[user.role]}
           {license.kind === 'trial' ? `  •  Free trial: ${license.daysRemaining} day(s) left` : ''}
-          {license.kind === 'license' && settings.cloud_auto_sync === '1' && status ? `\n${describeSync(status)}` : ''}
         </Body>
       </Card>
+      {license.kind === 'license' ? (
+        <Row
+          icon={status && !status.ok ? 'cloud-offline-outline' : 'cloud-done-outline'} title={busy ? 'Syncing…' : 'Sync to cloud'} onPress={() => void syncNow()}
+          subtitle={`${status ? describeSync(status) : 'Not synced yet'}${settings.sms_enabled === '1' ? `  •  ${settings.sms_credits_remaining} SMS left` : ''}`}
+        />
+      ) : null}
       {user.role === 'admin' && needsBackup(settings.last_backup_at) ? (
         <Row
           icon="save-outline" title="Make a backup" onPress={() => router.push('/settings/backup')}

@@ -15,7 +15,7 @@ export default function DeliveriesScreen() {
   const draft = useDelivery((s) => s.lines.length);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE);
-  const { data, error } = useLoad(useCallback(() => listDeliveries(db, search, limit), [db, search, limit]));
+  const { data, error } = useLoad(useCallback(() => listDeliveries(db, search, limit), [db, search, limit]), { live: true });
   return (
     <ListPage
       data={data} error={error} limit={limit} onMore={() => setLimit(limit + PAGE)} keyOf={(d) => d.batch_id}

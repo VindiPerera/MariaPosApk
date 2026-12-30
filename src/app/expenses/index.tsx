@@ -17,7 +17,7 @@ export default function ExpensesScreen() {
   const [limit, setLimit] = useState(PAGE);
   const { from, to, valid, picker } = usePeriod('month', () => setLimit(PAGE));
   const { data, error } = useLoad(useCallback(
-    async () => (valid ? listExpenses(db, { from, to, search }, limit) : null), [db, from, to, search, limit, valid]));
+    async () => (valid ? listExpenses(db, { from, to, search }, limit) : null), [db, from, to, search, limit, valid]), { live: true });
   return (
     <ListPage
       data={data?.rows ?? null} error={error} limit={limit} onMore={() => setLimit(limit + PAGE)} keyOf={(e) => e.id} empty="No expenses found."

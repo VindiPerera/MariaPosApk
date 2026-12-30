@@ -13,7 +13,7 @@ export default function CustomersScreen() {
   const { db, settings } = useReady();
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE);
-  const { data, error } = useLoad(useCallback(() => listCustomers(db, search, limit), [db, search, limit]));
+  const { data, error } = useLoad(useCallback(() => listCustomers(db, search, limit), [db, search, limit]), { live: true });
   return (
     <ListPage
       data={data} error={error} limit={limit} onMore={() => setLimit(limit + PAGE)} keyOf={(c) => c.id}

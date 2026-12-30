@@ -25,7 +25,7 @@ export default function InventoryScreen() {
   const [limit, setLimit] = useState(PAGE);
   const [scanning, setScanning] = useState(false);
   const load = useCallback(() => listProducts(db, { search, filter, limit }), [db, search, filter, limit]);
-  const { data, error } = useLoad(load);
+  const { data, error } = useLoad(load, { live: true });
 
   const find = (text: string) => { setSearch(text); setLimit(PAGE); };
 
