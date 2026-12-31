@@ -8,9 +8,9 @@ import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
 import type { SettingKey } from '@/services/settings';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { describeSync, useSync } from '@/stores/sync';
-import { Body, Button, Card, Row, Screen, type IconName } from '@/ui/components';
+import { Button, Row, Screen, type IconName } from '@/ui/components';
 import { Text } from '@/ui/Text';
-import { colors, space, useAccent } from '@/ui/theme';
+import { colors, radius, shadow, space, tint, useAccent } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 
 interface Tile {
@@ -64,12 +64,16 @@ export default function HomeScreen() {
 
   return (
     <Screen>
-      <Card title={`Hello, ${user.username}`}>
-        <Body>
-          {ROLE_LABELS[user.role]}
-          {license.kind === 'trial' ? `  •  Free trial: ${license.daysRemaining} day(s) left` : ''}
-        </Body>
-      </Card>
+      <View style={[styles.hero, { backgroundColor: accent }]}>
+        <View style={styles.avatar}><Ionicons name="person" size={24} color={colors.onAccent} /></View>
+        <View style={styles.flex}>
+          <Text style={styles.hello} accessibilityRole="header">{`Hello, ${user.username}`}</Text>
+          <Text style={styles.role}>
+            {ROLE_LABELS[user.role]}
+            {license.kind === 'trial' ? `  •  Free trial: ${license.daysRemaining} day(s) left` : ''}
+          </Text>
+        </View>
+      </View>
       {license.kind === 'license' ? (
         <Row
           icon={status && !status.ok ? 'cloud-offline-outline' : 'cloud-done-outline'} title={busy ? 'Syncing…' : 'Sync to cloud'} onPress={() => void syncNow()}
@@ -96,27 +100,37 @@ export default function HomeScreen() {
             onPress={tile.open}
             accessibilityRole="button"
             accessibilityState={{ disabled: !tile.open }}
-            style={({ pressed }) => [styles.tile, !tile.open && styles.off, pressed && { opacity: 0.6 }]}
+            style={({ pressed }) => [styles.tile, !tile.open && styles.off, pressed && styles.pressed]}
           >
-            <Ionicons name={tile.icon} size={30} color={tile.open ? accent : colors.textMuted} />
+            <View style={[styles.icon, { backgroundColor: tint(tile.open ? accent : colors.textMuted) }]}>
+              <Ionicons name={tile.icon} size={26} color={tile.open ? accent : colors.textMuted} />
+            </View>
             <Text style={styles.tileText}>{tile.title}</Text>
             {tile.open ? null : <Text style={styles.soon}>Coming soon</Text>}
           </Pressable>
         ))}
       </View>
-      <Button title="Change my password" variant="secondary" onPress={() => router.push('/password')} />
-      <Button title="Sign out" variant="secondary" onPress={confirmSignOut} />
+      <Button title="Change my password" icon="key-outline" variant="secondary" onPress={() => router.push('/password')} />
+      <Button title="Sign out" icon="log-out-outline" variant="secondary" onPress={confirmSignOut} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  flex: { flex: 1 },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.lg, ...shadow },
+  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255, 255, 255, 0.2)' },
+  hello: { fontSize: 20, fontWeight: '700', color: colors.onAccent },
+  role: { fontSize: 14, color: colors.onAccent, opacity: 0.9 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  // Three in a row on a phone
   tile: {
-    flexGrow: 1, flexBasis: 140, minHeight: 104, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6, padding: space.sm,
+    flexGrow: 1, flexBasis: '30%', maxWidth: 210, minHeight: 108, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingVertical: 12, paddingHorizontal: 4, ...shadow,
   },
+  icon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.97 }] },
   off: { backgroundColor: colors.background },
-  tileText: { fontSize: 15, fontWeight: '600', color: colors.text, textAlign: 'center' },
+  tileText: { fontSize: 13, fontWeight: '600', color: colors.text, textAlign: 'center' },
   soon: { fontSize: 12, color: colors.textMuted },
 });

@@ -18,7 +18,7 @@ import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
 import { ShiftGate } from '@/ui/ShiftGate';
 import { Text } from '@/ui/Text';
-import { colors, space, useAccent } from '@/ui/theme';
+import { colors, radius, shadow, space, useAccent } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 
 const ORDER_TYPES: { value: OrderType; label: string }[] = [
@@ -78,7 +78,7 @@ function Billing() {
         data={products ?? []}
         numColumns={columns}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => <ProductTile item={item} onPress={() => void run(() => pick(item))} />}
+        renderItem={({ item }) => <ProductTile item={item} columns={columns} onPress={() => void run(() => pick(item))} />}
         keyboardShouldPersistTaps="handled"
         columnWrapperStyle={styles.gap}
         contentContainerStyle={styles.list}
@@ -88,8 +88,8 @@ function Billing() {
             {cart.table ? <Row icon="restaurant-outline" title={`Table ${cart.table.number}`} subtitle="Tap to change the table" onPress={() => router.push('/tables')} /> : null}
             <Field label="Search name or barcode" value={search} onChangeText={setSearch} autoCorrect={false} />
             <View style={styles.gap2}>
-              <View style={styles.flex}><Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} /></View>
-              <View style={styles.flex}><Button title="Price check" variant="secondary" onPress={() => router.push('/billing/prices')} /></View>
+              <View style={styles.flex}><Button title="Scan barcode" icon="barcode-outline" variant="secondary" onPress={() => setScanning(true)} /></View>
+              <View style={styles.flex}><Button title="Price check" icon="pricetag-outline" variant="secondary" onPress={() => router.push('/billing/prices')} /></View>
             </View>
             {popular?.length && !search.trim() && !categoryId ? (
               <View style={styles.popular}>
@@ -107,13 +107,11 @@ function Billing() {
                 </ScrollView>
               </View>
             ) : null}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <Choice
-                label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
-                options={[{ value: '', label: 'All' }, ...(categories ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}
-              />
-            </ScrollView>
-            <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />
+            <Choice
+              label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
+              options={[{ value: '', label: 'All' }, ...(categories ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}
+            />
+            {restaurant ? null : <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />}
             <Message text={loadError} />
           </View>
         }
@@ -149,18 +147,20 @@ function Billing() {
 const stockText = (p: Sellable) =>
   p.is_unlimited ? 'Available' : p.stock > 0 ? `${formatQuantity(p.stock)} ${p.unit ?? ''} left` : 'Out of stock';
 
-function ProductTile({ item, onPress }: { item: Sellable; onPress: () => void }) {
+function ProductTile({ item, columns, onPress }: { item: Sellable; columns: number; onPress: () => void }) {
   const { settings } = useReady();
   const accent = useAccent();
   const uri = imageUri(item.image_path);
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.tile, pressed && { opacity: 0.6 }]}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.tile, { maxWidth: `${100 / columns - 1}%` }, pressed && { opacity: 0.6 }]}>
       {uri ? <Image source={{ uri }} style={styles.image} /> : (
         <View style={[styles.image, styles.noImage]}><Ionicons name="cube-outline" size={28} color={colors.textMuted} /></View>
       )}
       <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
       <Text style={[styles.price, { color: accent }]}>{item.has_variants ? 'From ' : ''}{formatMoney(item.price, settings)}</Text>
-      <Text style={styles.stock}>{item.has_variants ? 'Choose a variant' : stockText(item)}</Text>
+      <Text style={[styles.stock, !item.has_variants && !item.is_unlimited && item.stock <= 0 && { color: colors.danger }]}>
+        {item.has_variants ? 'Choose a variant' : stockText(item)}
+      </Text>
     </Pressable>
   );
 }
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
   quick: { maxWidth: 170, minHeight: 52, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   list: { padding: space.md, gap: space.sm },
   header: { gap: space.md, marginBottom: space.sm },
-  tile: { flex: 1, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: space.sm, gap: 4 },
+  tile: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: space.sm, gap: 4, ...shadow },
   image: { width: '100%', height: 90, borderRadius: 8 },
   noImage: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
   name: { fontSize: 15, fontWeight: '600', color: colors.text },

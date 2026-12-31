@@ -6,7 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage } from '@/stores/app';
 import { Text } from './Text';
-import { colors, space, TOUCH_HEIGHT, useAccent, useTextColor } from './theme';
+import { colors, radius, shadow, space, tint, TOUCH_HEIGHT, useAccent, useTextColor } from './theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -89,9 +89,10 @@ interface ButtonProps {
   variant?: 'primary' | 'secondary' | 'danger';
   busy?: boolean;
   disabled?: boolean;
+  icon?: IconName;
 }
 
-export function Button({ title, onPress, variant = 'primary', busy, disabled }: ButtonProps) {
+export function Button({ title, onPress, variant = 'primary', busy, disabled, icon }: ButtonProps) {
   const accent = useAccent();
   const color = variant === 'primary' ? colors.onAccent : variant === 'danger' ? colors.danger : colors.text;
   const off = busy || disabled;
@@ -105,10 +106,16 @@ export function Button({ title, onPress, variant = 'primary', busy, disabled }: 
         styles.button,
         variant === 'primary' ? { backgroundColor: accent, borderColor: accent } : null,
         variant === 'danger' ? { borderColor: colors.danger } : null,
-        (pressed || off) && { opacity: 0.6 },
+        off && { opacity: 0.5 },
+        pressed && styles.pressed,
       ]}
     >
-      {busy ? <ActivityIndicator color={color} /> : <Text style={[styles.buttonText, { color }]}>{title}</Text>}
+      {busy ? <ActivityIndicator color={color} /> : (
+        <>
+          {icon ? <Ionicons name={icon} size={20} color={color} /> : null}
+          <Text style={[styles.buttonText, { color }]}>{title}</Text>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -123,7 +130,10 @@ export function Choice<T extends string>({ label, value, options, onChange }: {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <View style={styles.chips} accessibilityRole="radiogroup">
+      <ScrollView
+        horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.chips} accessibilityRole="radiogroup"
+      >
         {options.map((option) => {
           const selected = option.value === value;
           return (
@@ -138,7 +148,7 @@ export function Choice<T extends string>({ label, value, options, onChange }: {
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -176,9 +186,9 @@ export function Row({ title, subtitle, icon, onPress }: {
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      {icon ? <Ionicons name={icon} size={24} color={accent} /> : null}
+      {icon ? <View style={[styles.rowIcon, { backgroundColor: tint(accent) }]}><Ionicons name={icon} size={22} color={accent} /></View> : null}
       <View style={styles.flex}>
         <Text style={styles.rowTitle}>{title}</Text>
         {subtitle ? <Text style={styles.hint}>{subtitle}</Text> : null}
@@ -191,7 +201,7 @@ export function Row({ title, subtitle, icon, onPress }: {
 export function Message({ text, kind = 'error' }: { text: string; kind?: 'error' | 'info' }) {
   if (!text) return null;
   return (
-    <Text accessibilityLiveRegion="polite" style={[styles.message, kind === 'error' && { color: colors.danger }]}>
+    <Text accessibilityLiveRegion="polite" style={[styles.message, kind === 'error' ? styles.error : styles.info]}>
       {text}
     </Text>
   );
@@ -230,8 +240,8 @@ const styles = StyleSheet.create({
   page: { padding: space.md },
   column: { width: '100%', maxWidth: 640, alignSelf: 'center', gap: space.md },
   card: {
-    backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
-    padding: space.md, gap: space.md,
+    backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
+    padding: space.md, gap: space.md, ...shadow,
   },
   cardTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
   field: { gap: 6 },
@@ -239,7 +249,7 @@ const styles = StyleSheet.create({
   required: { color: colors.danger },
   inputBox: {
     flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: colors.inputBorder,
-    borderRadius: 10, backgroundColor: colors.surface,
+    borderRadius: radius.md, backgroundColor: colors.fill,
   },
   input: { flex: 1, minHeight: TOUCH_HEIGHT, paddingHorizontal: 12, fontSize: 16, color: colors.text },
   multiline: { minHeight: 88, paddingVertical: 12, textAlignVertical: 'top' },
@@ -247,22 +257,26 @@ const styles = StyleSheet.create({
   hint: { fontSize: 13, color: colors.textMuted },
   body: { fontSize: 15, lineHeight: 22, color: colors.textSecondary },
   button: {
-    minHeight: TOUCH_HEIGHT, borderRadius: 10, borderWidth: 1.5, borderColor: colors.inputBorder,
+    minHeight: TOUCH_HEIGHT, flexDirection: 'row', gap: space.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.inputBorder,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.md, backgroundColor: colors.surface,
   },
   buttonText: { fontSize: 16, fontWeight: '700' },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chips: { flexDirection: 'row', gap: space.sm },
   chip: {
     minHeight: 44, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: 22,
-    borderWidth: 1.5, borderColor: colors.inputBorder,
+    borderWidth: 1.5, borderColor: colors.inputBorder, backgroundColor: colors.surface,
   },
   chipText: { fontSize: 15, color: colors.text },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
   toggleLabel: { flex: 1, fontSize: 15, color: colors.text },
   row: {
     flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 64, paddingHorizontal: space.md,
-    paddingVertical: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border,
+    paddingVertical: 12, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, ...shadow,
   },
   rowTitle: { fontSize: 16, fontWeight: '600', color: colors.text },
+  rowIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.98 }] },
   message: { fontSize: 14, lineHeight: 20, color: colors.textSecondary },
+  error: { color: colors.danger, backgroundColor: '#fdecec', borderRadius: radius.md, overflow: 'hidden', padding: 12 },
+  info: { textAlign: 'center', paddingVertical: space.sm },
 });

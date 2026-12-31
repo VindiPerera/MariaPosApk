@@ -69,7 +69,9 @@ export const useCart = create<CartStore>((set, get) => {
       const { db } = session();
       const [fresh, tiers] = await Promise.all([getSellable(db, product.id), getPriceTiers(db, product.id)]);
       if (!fresh) throw new Error('This product is no longer sold.');
-      return addToCart(lines, fresh, quantity, tiers, { wholesale: get().wholesale, like });
+      const { phase } = useApp.getState();
+      const wholesale = get().wholesale && !(phase.status === 'ready' && phase.settings.restaurant_mode === '1');
+      return addToCart(lines, fresh, quantity, tiers, { wholesale, like });
     }),
 
     openTable: (table) => enqueue(async () => {

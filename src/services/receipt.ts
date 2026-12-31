@@ -12,7 +12,7 @@ import type { Delivery, DeliveryLine } from './suppliers';
 
 const EN = {
   phone: 'Tel', copy: 'COPY', provisional: 'PROVISIONAL BILL', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
-  cashier: 'Cashier', table: 'Table', order: 'Order', qty: 'Qty', price: 'Price', total: 'Total', item: 'Item',
+  cashier: 'Cashier', table: 'Table', qty: 'Qty', price: 'Price', total: 'Total', item: 'Item',
   cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque', credit: 'Credit', split_payment: 'Split payment',
   subtotal: 'Subtotal', discount: 'Discount', service: 'Service charge', delivery: 'Delivery charge', takeaway: 'Takeaway charge',
   grand: 'TOTAL', paymethod: 'Payment Method', creditsale: 'CREDIT SALE', paid: 'Paid Amount', due: 'Amount due', balance: 'Balance',
@@ -127,7 +127,6 @@ export function billHtml(bill: Bill, settings: Settings, options: { copy?: boole
     '<hr class="d"><div class="gap">',
     options.copy ? center(`*** ${t.copy} ***`, 'b') : '',
     bill.invoice_number ? '' : center(`*** ${t.provisional} ***`, 'b'),
-    bill.order_number ? center(`${t.order} #${formatOrderNumber(bill.order_number)}`, 'b big') : '',
     bill.table_number ? center(`${t.table} ${bill.table_number}`, 'b big') : '',
     center(bill.invoice_number ? `${t.invoice}: ${bill.invoice_number}` : ''),
     center(`${t.date}: ${bill.date}`),
