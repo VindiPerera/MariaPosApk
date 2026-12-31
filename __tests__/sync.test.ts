@@ -302,3 +302,90 @@ test('the sync line says how long ago, and what is wrong', () => {
   expect(describeSync(good, now + 30 * 60_000)).toContain('Check the internet');
   expect(describeSync({ ...good, ok: false, message: 'No internet', steps: { push: 'No internet' } }, now)).toBe('Not synced: No internet');
 });
+
+/** Another device's upload that started at `started` and is finished only now. */
+const finishUpload = (started: string, body: Record<string, unknown>) => {
+  const known = new Set(Object.values(cloud.tables).flatMap((t) => [...t.keys()]));
+  cloud.push({ stock_history: [], ...body });
+  for (const table of Object.values(cloud.tables)) for (const [key, row] of table) if (!known.has(key)) row.synced = started;
+};
+const change = (uuid: string, quantity: number) => ({
+  uuid, product_uuid: cloud.find('products', 'Rice').uuid, quantity_change: quantity, change_type: 'sale', reason: 'x', updated_at: '2026-01-01T00:00:00', deleted: 0,
+});
+
+test('a row that could not be saved is downloaded again, and stock is still counted once', async () => {
+  await product(a);
+  await ok(a);
+  await ok(b);
+  await saveSupplier(a, admin, { name: 'Lanka', contact_person: '', phone: '', email: '', address: '', notes: '' });
+  await sell(a, 3);
+  await ok(a);
+  await b.run("CREATE TRIGGER broken BEFORE INSERT ON suppliers BEGIN SELECT RAISE(ABORT, 'x'); END");
+  for (let i = 0; i < 2; i += 1) {
+    for (let s = 0; s < 400; s += 1) cloud.tick(); // longer than the overlap
+    const status = await sync(b);
+    expect(status).toMatchObject({ ok: false, steps: { push: 'ok', suppliers: '1 could not be saved.', products: 'ok' } });
+    expect(status.message).toContain('try again');
+    expect(await stock(b)).toBe(7);
+  }
+  await b.run('DROP TRIGGER broken');
+  await ok(b);
+  expect((await listSuppliers(b)).map((s) => s.name)).toEqual(['Lanka']);
+  await ok(b);
+  await everywhere(7);
+});
+
+test('a new product that could not be saved arrives later with the right stock', async () => {
+  await product(a);
+  await b.run("CREATE TRIGGER broken BEFORE INSERT ON products BEGIN SELECT RAISE(ABORT, 'x'); END");
+  await ok(a);
+  cloud.tick();
+  expect(await sync(b)).toMatchObject({ ok: false });
+  await sell(a, 2);
+  await ok(a);
+  await b.run('DROP TRIGGER broken');
+  for (const db of [b, a, b]) await ok(db);
+  await everywhere(8);
+});
+
+test('a slow upload that finishes after the download is not missed', async () => {
+  await product(a);
+  await ok(a);
+  await ok(b);
+  const started = cloud.now();
+  for (let i = 0; i < 60; i += 1) cloud.tick();
+  await ok(b);
+  finishUpload(started, { stock_history: [change('slow', -3)] });
+  for (const db of [b, a, b]) await ok(db);
+  await everywhere(7);
+});
+
+test('a slow upload that finishes while a new product is being read is counted once', async () => {
+  await product(a);
+  await ok(a);
+  const started = cloud.now();
+  for (let i = 0; i < 60; i += 1) cloud.tick();
+  let waiting = true;
+  cloud.before = (path) => {
+    if (path !== 'products/changes' || !waiting) return;
+    waiting = false;
+    finishUpload(started, { stock_history: [change('slow', -4)] });
+  };
+  for (const db of [b, b, a]) await ok(db);
+  await everywhere(6);
+});
+
+test('the update downloads everything once more, so a change missed by an older version arrives', async () => {
+  await product(a);
+  await ok(a);
+  await ok(b);
+  const old = cloud.now();
+  for (let i = 0; i < 1000; i += 1) cloud.tick();
+  finishUpload(old, { stock_history: [change('missed', -3)] });
+  // As an older version left it: only the old marker
+  await b.run("DELETE FROM app_settings WHERE key IN ('cloud_pull_time', 'cloud_pull_late')");
+  await b.run("INSERT INTO app_settings (key, value) VALUES ('cloud_pull_watermark', ?)", [cloud.now()]);
+  await ok(b);
+  await ok(b);
+  expect(await stock(b)).toBe(7);
+});
