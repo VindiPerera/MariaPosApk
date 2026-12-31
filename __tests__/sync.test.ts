@@ -7,7 +7,7 @@ import { activateLicense } from '@/services/license';
 import { defaultPermissions, type Actor } from '@/services/permissions';
 import { getProduct, saveProduct, type ProductInput } from '@/services/products';
 import { getReturnable, returnItems } from '@/services/returns';
-import { checkout, type Payment } from '@/services/sales';
+import { checkout, getOtherSale, hasOtherSales, listSales, type Devices, type Payment } from '@/services/sales';
 import { loadSettings } from '@/services/settings';
 import { closeShift, startShift } from '@/services/shifts';
 import { adjustStock } from '@/services/stock';
@@ -388,4 +388,75 @@ test('the update downloads everything once more, so a change missed by an older 
   await ok(b);
   await ok(b);
   expect(await stock(b)).toBe(7);
+});
+
+const history = async (db: Database, devices: Devices, actor = admin, search = '') => {
+  const today = localNow().slice(0, 10);
+  return listSales(db, actor, { from: today, to: today, search, devices });
+};
+
+test('sales of other devices show in the history and change nothing else on this phone', async () => {
+  await product(a);
+  await ok(a);
+  await ok(b);
+  await sell(a, 2, undefined, { name: 'Nimal', phone: '0771234567' });
+  const second = await sell(a, 1);
+  await returnItems(a, admin, second, { quantities: { [(await getReturnable(a, second)).lines[0].sale_item_id]: 1 }, method: 'cash', reason: 'Bad' });
+  await sell(b, 3);
+  cloud.salesPage = 2; // more than one page
+  for (const db of [a, b, a, b]) await ok(db);
+
+  const mine = await history(b, 'this');
+  expect(mine).toMatchObject({ rows: [{ total_amount: 600 }], totals: { count: 1, total: 600, refunded: 0 } });
+  const others = await history(b, 'others');
+  expect(others.totals).toEqual({ count: 2, total: 600, refunded: 200 });
+  expect(others.rows.map((r) => [r.id, r.total_amount]).sort()).toEqual([[null, -200], [null, 200], [null, 400]]);
+  expect((await history(b, 'all')).totals).toEqual({ count: 3, total: 1200, refunded: 200 });
+  const nimal = (await history(b, 'all', admin, 'Nimal')).rows[0];
+  expect(await getOtherSale(b, nimal.invoice_number)).toMatchObject({ customer_phone: '0771234567', cashier: 'owner', items: [{ product_name: 'Rice', quantity: 2, unit_price: 200 }] });
+  // Its own sales are not shown twice, and nothing of the others is sent back or counted
+  expect((await history(a, 'others')).totals).toMatchObject({ count: 1, total: 600 });
+  expect(await b.get('SELECT COUNT(*) AS n FROM sales')).toEqual({ n: 1 });
+  expect(cloud.sales.size).toBe(4);
+  await everywhere(5);
+
+  // Someone who may not see reports finds another device's bill only by its full number
+  const cashier: Actor = { id: 1, username: 'owner', role: 'cashier', permissions: { ...defaultPermissions('cashier'), can_view_reports: false } };
+  expect((await history(b, 'others', cashier)).rows).toEqual([]);
+  expect((await history(b, 'others', cashier, nimal.invoice_number)).rows).toHaveLength(1);
+
+  await acceptAccount(b);
+  expect(await hasOtherSales(b)).toBe(false);
+  await ok(b);
+  expect((await history(b, 'others')).rows).toHaveLength(3);
+});
+
+test('a phone that lost its data gets its own old sales back to look at', async () => {
+  await product(a);
+  await sell(a, 2);
+  await ok(a);
+  const fresh = await phone();
+  await ok(fresh);
+  expect((await history(fresh, 'all')).totals).toEqual({ count: 1, total: 400, refunded: 0 });
+});
+
+test('a sales download that is cut off goes on where it stopped, and an old panel gives no warning', async () => {
+  await product(a);
+  for (let i = 0; i < 5; i += 1) await sell(a, 1);
+  await ok(a);
+  cloud.oldPanel = true;
+  cloud.tick();
+  const status = await sync(b);
+  expect(status).toMatchObject({ ok: true, steps: { products: 'ok' } });
+  expect(status.steps!.sales).toContain('must be updated');
+  cloud.oldPanel = false;
+  cloud.salesPage = 2;
+  let pages = 0;
+  cloud.before = (path) => { if (path === 'sales/changes' && (pages += 1) === 2) throw new Error('cut off'); };
+  cloud.tick();
+  expect(await sync(b)).toMatchObject({ ok: false });
+  expect((await history(b, 'others')).rows).toHaveLength(2);
+  await ok(b);
+  expect((await history(b, 'others')).rows).toHaveLength(5);
+  expect(pages).toBe(4); // the first page was not read again
 });

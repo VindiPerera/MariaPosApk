@@ -1,9 +1,10 @@
 import type { Database } from '@/db/database';
 import { refreshCheques } from '../cheques';
-import { callCloud, getLicenseStatus, refreshLicense } from '../license';
+import { callCloud, CloudFault, getLicenseStatus, refreshLicense } from '../license';
 import { localNow, utcNow } from '../time';
 import { fetchChanges, saveChanges, type Late } from './pull';
 import { buildRounds } from './push';
+import { pullSales, SALES_STATE } from './sales';
 
 const EPOCH = '1970-01-01T00:00:00';
 
@@ -25,6 +26,7 @@ export const STEP_LABELS: Record<string, string> = {
   supplier_credit_payments: 'Supplier payments', expense_categories: 'Expense categories', expense_range_plans: 'Repeating expenses', expenses: 'Expenses',
   customers: 'Customers', customer_credit_bills: 'Customer bills', customer_credit_payments: 'Customer payments', bank_accounts: 'Bank accounts',
   bank_entries: 'Bank entries', bank_cheques: 'Cheques', bank_cheque_events: 'Cheque history',
+  sales: 'Sales of other devices',
 };
 
 // The name of `pull` is new in 1.3.2, so every phone downloads everything once more and gets what 1.3.1 and older missed.
@@ -45,7 +47,10 @@ export async function getChangedAccount(db: Database): Promise<{ from: string; t
 
 /** Sends everything on this phone to the account that is signed in now, and downloads everything it has. */
 export async function acceptAccount(db: Database): Promise<void> {
-  await db.run(`DELETE FROM app_settings WHERE key IN ('${KEYS.push}', '${KEYS.pull}', '${KEYS.late}', '${KEYS.account}')`);
+  await db.write(async (tx) => {
+    await tx.run(`DELETE FROM app_settings WHERE key IN ('${KEYS.push}', '${KEYS.pull}', '${KEYS.late}', '${KEYS.account}', '${SALES_STATE}')`);
+    await tx.run('DELETE FROM cloud_sales');
+  });
 }
 
 const readLate = async (db: Database): Promise<Late> => {
@@ -85,7 +90,8 @@ async function runSync(db: Database): Promise<SyncStatus> {
     await save(db, KEYS.push, start);
     steps = { push: 'ok' };
 
-    const changes = await fetchChanges((path) => callCloud(db, path, { timeoutMs: 120_000 }), (await read(db, KEYS.pull)) || EPOCH, await readLate(db));
+    const get = (path: string) => callCloud(db, path, { timeoutMs: 120_000 });
+    const changes = await fetchChanges(get, (await read(db, KEYS.pull)) || EPOCH, await readLate(db));
     const failed = await saveChanges(db, changes);
     const lost = Object.values(failed).reduce((sum, n) => sum + n, 0);
     // Older than every answer, so a change made while we were reading is read again next time. When a row could not be
@@ -100,6 +106,15 @@ async function runSync(db: Database): Promise<SyncStatus> {
     const waiting = Object.keys(changes.late).length;
     if (waiting) message = `${waiting} part(s) could not be downloaded. Sync will try again.`;
     if (lost) message = `${lost} change(s) from the cloud could not be saved on this phone. Sync will try again.`;
+    try {
+      await pullSales(db, get);
+      steps.sales = 'ok';
+    } catch (error) {
+      if (!(error instanceof CloudFault)) throw error; // no connection, or signed out
+      // Nothing else needs these. A cloud panel that cannot send them yet is no reason for a warning after every sync.
+      steps.sales = error.status === 404 ? 'The cloud panel must be updated first.' : error.message;
+      if (error.status !== 404) message ||= 'The sales of other devices could not be downloaded. Sync will try again.';
+    }
     await refreshLicense(db); // brings the SMS credit too
   } catch (error) {
     message = error instanceof Error ? error.message : 'Sync did not finish. Try again.';

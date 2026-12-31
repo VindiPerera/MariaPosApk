@@ -238,7 +238,7 @@ test('the first supplier of a product is the main one', async () => {
 test('an update keeps the customers of a phone that has version 3', async () => {
   await db.run("INSERT INTO customers (name, phone) VALUES ('Kamal', '1')");
   await db.write((tx) => tx.exec(`ALTER TABLE customers DROP COLUMN email; ALTER TABLE customers DROP COLUMN address;
-    ALTER TABLE customers DROP COLUMN notes; PRAGMA user_version = 3;`));
+    ALTER TABLE customers DROP COLUMN notes; DROP TABLE cloud_sales; PRAGMA user_version = 3;`));
   await migrate(db);
   expect(await listCustomers(db, 'kamal')).toMatchObject([{ email: '', notes: '' }]);
 });

@@ -100,6 +100,7 @@ async function busyShop() {
   await addPromoCode(db, admin, { code: 'TEN', discount_type: 'pct', discount_value: 10, usage_limit: 0, valid_from: today, valid_to: today });
   await addTillEntry(db, admin, 'Cash In', 100, 'Change');
   await saveUser(db, admin, { username: 'cashier', full_name: 'QA Person', email: '', role: 'cashier', permissions: defaultPermissions('cashier'), password: 'cash123' });
+  await db.run("INSERT INTO cloud_sales (invoice_number, sale_date, cashier, total_amount, payment_method, items) VALUES ('1', '2026-01-01 10:00:00', 'x', 5, 'cash', '[{\"product_name\":\"Tea\",\"quantity\":1,\"unit_price\":5}]')");
   const [table] = await listTables(db);
   await sendKot(db, admin, await linesOf('Rice', 2), { id: table.id, number: table.table_number });
 }

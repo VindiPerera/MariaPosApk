@@ -284,19 +284,26 @@ export async function getProvisionalBill(
   };
 }
 
+/** The cloud also has refunds, and names from the desktop that are not used here. */
+export const paymentLabel = (method: string) =>
+  (method === 'cash_return' ? 'Refund' : PAYMENT_LABELS[method as PaymentMethod] ?? method.replace(/_/g, ' '));
+
 export interface SaleRow {
-  id: number;
+  /** null when it was made on another device. */
+  id: number | null;
   invoice_number: string;
   sale_date: string;
   cashier: string;
   customer_name: string | null;
   table_number: number | null;
-  payment_method: PaymentMethod;
+  payment_method: string;
+  /** Below zero for a refund made on another device. */
   total_amount: number;
   refunded: number;
 }
+export type Devices = 'this' | 'others' | 'all';
 /** Dates as YYYY-MM-DD, both included. */
-export interface SalesFilter { from: string; to: string; search: string; cashierId?: number | null }
+export interface SalesFilter { from: string; to: string; search: string; cashierId?: number | null; /** Only this phone's bills when left out. */ devices?: Devices }
 
 /**
  * Bills and their totals for a period. People who may not see reports get only their own bills,
@@ -305,23 +312,46 @@ export interface SalesFilter { from: string; to: string; search: string; cashier
 export async function listSales(db: Database, actor: Actor, filter: SalesFilter, limit = 50) {
   const search = filter.search.trim();
   const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
-  const own = can(actor, 'can_view_reports') ? filter.cashierId ?? null : actor.id;
-  const where = `s.deleted = 0 AND (s.invoice_number = ?4 COLLATE NOCASE OR (
-      (?1 IS NULL OR s.user_id = ?1) AND s.sale_date >= ?2 AND s.sale_date < date(?3, '+1 day')
+  const seesAll = can(actor, 'can_view_reports');
+  const own = seesAll ? filter.cashierId ?? null : actor.id;
+  const devices = filter.devices ?? 'this';
+  const matches = (mine: string) => `(s.invoice_number = ?4 COLLATE NOCASE OR (
+      ${mine} AND s.sale_date >= ?2 AND s.sale_date < date(?3, '+1 day')
       AND (s.invoice_number LIKE ?5 ESCAPE '\\' OR s.customer_name LIKE ?5 ESCAPE '\\' OR s.customer_phone LIKE ?5 ESCAPE '\\')))`;
-  const params = [own, filter.from, filter.to, search, like];
-  const refunded = '(SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE original_sale_id = s.id AND deleted = 0)';
+  const bills = `
+    SELECT s.id, s.invoice_number, s.sale_date, COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier, s.customer_name,
+      s.table_number, s.payment_method, s.total_amount,
+      (SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE original_sale_id = s.id AND deleted = 0) AS refunded
+    FROM sales s LEFT JOIN users u ON u.id = s.user_id
+    WHERE ?6 != 'others' AND s.deleted = 0 AND ${matches('(?1 IS NULL OR s.user_id = ?1)')}
+    UNION ALL
+    SELECT NULL, s.invoice_number, s.sale_date, s.cashier, s.customer_name, NULL, s.payment_method, s.total_amount, 0
+    FROM cloud_sales s
+    WHERE ?6 != 'this' AND ${matches(seesAll ? '(?1 IS NULL OR s.cashier = (SELECT username FROM users WHERE id = ?1))' : '(?1 IS NULL)')}`;
+  const params = [own, filter.from, filter.to, search, like, devices];
   const [rows, totals] = await Promise.all([
-    db.all<SaleRow>(
-      `SELECT s.id, s.invoice_number, s.sale_date, COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier, s.customer_name,
-         s.table_number, s.payment_method, s.total_amount, ${refunded} AS refunded
-       FROM sales s LEFT JOIN users u ON u.id = s.user_id WHERE ${where} ORDER BY s.sale_date DESC, s.id DESC LIMIT ?6`, [...params, limit],
-    ),
+    db.all<SaleRow>(`SELECT * FROM (${bills}) ORDER BY sale_date DESC, id DESC, invoice_number DESC LIMIT ?7`, [...params, limit]),
+    // A refund of another device is a row of its own, so it counts as refunded and not as a bill
     db.get<{ count: number; total: number; refunded: number }>(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(s.total_amount), 0) AS total, COALESCE(SUM(${refunded}), 0) AS refunded FROM sales s WHERE ${where}`, params,
+      `SELECT COALESCE(SUM(total_amount >= 0), 0) AS count, COALESCE(SUM(MAX(total_amount, 0)), 0) AS total,
+         COALESCE(SUM(refunded - MIN(total_amount, 0)), 0) AS refunded FROM (${bills})`, params,
     ),
   ]);
   return { rows, totals: totals! };
+}
+
+export const hasOtherSales = async (db: Database) => !!(await db.get('SELECT 1 AS found FROM cloud_sales LIMIT 1'));
+
+export interface OtherSale {
+  invoice_number: string; sale_date: string; cashier: string; customer_name: string; customer_phone: string; total_amount: number;
+  payment_method: string; owed: number; tax_amount: number; discount_amount: number;
+  items: { product_name: string; quantity: number; unit_price: number }[];
+}
+
+/** A sale made on another device, by its full number. */
+export async function getOtherSale(db: Database, invoice: string): Promise<OtherSale | null> {
+  const row = await db.get<Omit<OtherSale, 'items'> & { items: string }>('SELECT * FROM cloud_sales WHERE invoice_number = ?', [invoice]);
+  return row && { ...row, items: JSON.parse(row.items) as OtherSale['items'] };
 }
 
 export const listCashiers = (db: Database) =>
