@@ -31,8 +31,16 @@ export type Fetch = (path: string) => Promise<Record<string, unknown>>;
 export type Late = Partial<Record<Key, string>>;
 export interface Changes { rows: Record<Key, Row[]>; variants: Row | null; serverTime: string; late: Late; steps: Record<string, string> }
 
-/** Downloads everything that changed since `since`. Lists that failed last time start from where they stopped. */
-export async function fetchChanges(get: Fetch, since: string, lateBefore: Late = {}): Promise<Changes> {
+/**
+ * The cloud stamps a row when an upload starts, but shows it only when that upload is finished. So a row can turn up
+ * with a time that was already read. Every download starts this much earlier; rows that are already here change nothing.
+ */
+const OVERLAP_MS = 5 * 60_000;
+const earlier = (time: string) => utcNow(new Date(Math.max(0, Date.parse(`${time}Z`) - OVERLAP_MS)));
+
+/** Downloads everything that changed since `since`, and a little before it. Lists that failed last time start from where they stopped. */
+export async function fetchChanges(get: Fetch, lastTime: string, lateBefore: Late = {}): Promise<Changes> {
+  const since = earlier(lastTime);
   const read = async (key: Key, from: string) => {
     const data = await get(`${key.replace(/_/g, '-')}/changes?since=${encodeURIComponent(from)}`);
     const rows = data[key];
@@ -49,7 +57,7 @@ export async function fetchChanges(get: Fetch, since: string, lateBefore: Late =
   const first = await readStock(since);
   const serverTime = first[0].time;
   for (const { key, rows: found } of first) rows[key] = found;
-  let checkFrom = serverTime;
+  let checkFrom = earlier(serverTime);
   let products = await read('products', since);
   // A new product arrives with its stock already added up. We must know exactly which changes that number includes,
   // so look again: if stock moved while we were reading, read the products once more.
@@ -65,7 +73,7 @@ export async function fetchChanges(get: Fetch, since: string, lateBefore: Late =
     }
     if (!moved) break;
     if (tries === 4) throw new Error('Other devices are very busy right now. Sync will try again soon.');
-    checkFrom = again[0].time;
+    checkFrom = earlier(again[0].time);
     products = await read('products', since);
   }
   rows.products = products.rows;
@@ -350,11 +358,11 @@ async function saveDelivery(tx: SqlDriver, session: Row) {
 
 /**
  * Saves the downloaded rows, some at a time so billing never waits long. Stopping halfway is safe: every row
- * can be saved again without changing the result. Returns how many rows could not be saved.
+ * can be saved again without changing the result. Returns how many rows of each list could not be saved.
  */
-export async function saveChanges(db: Database, { rows, variants }: Pick<Changes, 'rows' | 'variants'>): Promise<number> {
-  let failed = 0;
-  const each = async (list: Row[], save: Save) => {
+export async function saveChanges(db: Database, { rows, variants }: Pick<Changes, 'rows' | 'variants'>): Promise<Partial<Record<Key, number>>> {
+  const failed: Partial<Record<Key, number>> = {};
+  const each = async (key: Key, list: Row[], save: Save) => {
     for (let at = 0; at < list.length; at += 100) {
       await db.write(async (tx) => {
         for (const row of list.slice(at, at + 100)) {
@@ -364,7 +372,7 @@ export async function saveChanges(db: Database, { rows, variants }: Pick<Changes
           } catch {
             // One bad row must not stop the rest
             await tx.exec('ROLLBACK TO sync_row');
-            failed += 1;
+            failed[key] = (failed[key] ?? 0) + 1;
           }
           await tx.exec('RELEASE sync_row');
         }
@@ -372,11 +380,11 @@ export async function saveChanges(db: Database, { rows, variants }: Pick<Changes
     }
   };
 
-  const changes = [...rows.stock_adjustments, ...rows.stock_history].filter((r) => !flag(r.deleted) && text(r.uuid) && isStamp(r.updated_at));
+  const changesOf = (key: 'stock_adjustments' | 'stock_history') => rows[key].filter((r) => !flag(r.deleted) && text(r.uuid) && isStamp(r.updated_at));
   const toMove = (r: Row): Move => ({ uuid: str(r.uuid), quantity: num(r.quantity_change), type: str(r.change_type), reason: text(r.reason), updatedAt: str(r.updated_at) });
   const moves = new Map<string, Move[]>();
   const remember = (product: unknown, move: Move) => moves.set(str(product), [...(moves.get(str(product)) ?? []), move]);
-  for (const r of changes) remember(r.product_uuid, toMove(r));
+  for (const r of [...changesOf('stock_adjustments'), ...changesOf('stock_history')]) remember(r.product_uuid, toMove(r));
   for (const session of rows.grr_sessions) {
     for (const l of (Array.isArray(session.lines) ? session.lines : []) as Row[]) {
       if (flag(l.deleted) || !text(l.uuid) || !isStamp(l.updated_at)) continue;
@@ -385,24 +393,26 @@ export async function saveChanges(db: Database, { rows, variants }: Pick<Changes
   }
 
   const before = ['suppliers', 'tax_classes', 'customers', 'expense_categories', 'bank_accounts'] as const;
-  for (const key of before) await each(rows[key], SAVE[key]);
+  for (const key of before) await each(key, rows[key], SAVE[key]);
   if (rows.tax_classes.length) {
     // Exactly one default: the one chosen last
     await db.run(`UPDATE tax_classes SET is_default = (id = (
       SELECT id FROM tax_classes WHERE deleted = 0 ORDER BY is_default DESC, updated_at DESC, id LIMIT 1))`);
   }
-  await each(rows.products, (tx, row) => saveProduct(tx, row, moves));
+  await each('products', rows.products, (tx, row) => saveProduct(tx, row, moves));
   await db.run(
     `UPDATE products SET parent_id = (SELECT p.id FROM products p WHERE p.uuid = products.parent_uuid)
      WHERE parent_uuid IS NOT NULL AND parent_id IS NOT (SELECT p.id FROM products p WHERE p.uuid = products.parent_uuid)`,
   );
   // Our own deliveries come back too; they are already here under the same batch id
-  await each([...rows.grr_sessions].sort((a, b) => (deliveredAt(a) < deliveredAt(b) ? -1 : 1)), saveDelivery);
-  await each(changes, async (tx, row) => {
-    const productId = await idOf(tx, 'products', row.product_uuid);
-    if (productId) await applyRemoteStock(tx, { ...toMove(row), productId });
-  });
-  for (const key of OTHER_KEYS) if (!(before as readonly string[]).includes(key)) await each(rows[key], SAVE[key]);
+  await each('grr_sessions', [...rows.grr_sessions].sort((a, b) => (deliveredAt(a) < deliveredAt(b) ? -1 : 1)), saveDelivery);
+  for (const key of ['stock_adjustments', 'stock_history'] as const) {
+    await each(key, changesOf(key), async (tx, row) => {
+      const productId = await idOf(tx, 'products', row.product_uuid);
+      if (productId) await applyRemoteStock(tx, { ...toMove(row), productId });
+    });
+  }
+  for (const key of OTHER_KEYS) if (!(before as readonly string[]).includes(key)) await each(key, rows[key], SAVE[key]);
 
   if (variants && isStamp(variants.variants_enabled_updated_at)) {
     const time = variants.variants_enabled_updated_at;

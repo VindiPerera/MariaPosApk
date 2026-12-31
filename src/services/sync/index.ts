@@ -27,7 +27,8 @@ export const STEP_LABELS: Record<string, string> = {
   bank_entries: 'Bank entries', bank_cheques: 'Cheques', bank_cheque_events: 'Cheque history',
 };
 
-const KEYS = { push: 'cloud_push_watermark', pull: 'cloud_pull_watermark', late: 'cloud_pull_late', account: 'cloud_sync_account', status: 'cloud_sync_status' };
+// The name of `pull` is new in 1.3.2, so every phone downloads everything once more and gets what 1.3.1 and older missed.
+const KEYS = { push: 'cloud_push_watermark', pull: 'cloud_pull_time', late: 'cloud_pull_late', account: 'cloud_sync_account', status: 'cloud_sync_status' };
 
 const read = async (db: Database, key: string) => (await db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', [key]))?.value ?? '';
 const save = (db: Database, key: string, value: string) => db.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [key, value]);
@@ -86,14 +87,19 @@ async function runSync(db: Database): Promise<SyncStatus> {
 
     const changes = await fetchChanges((path) => callCloud(db, path, { timeoutMs: 120_000 }), (await read(db, KEYS.pull)) || EPOCH, await readLate(db));
     const failed = await saveChanges(db, changes);
-    // Older than every answer, so a change made while we were reading is read again next time
-    await db.write(async (tx) => {
-      await tx.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?), (?, ?)', [KEYS.pull, changes.serverTime, KEYS.late, JSON.stringify(changes.late)]);
-    });
+    const lost = Object.values(failed).reduce((sum, n) => sum + n, 0);
+    // Older than every answer, so a change made while we were reading is read again next time. When a row could not be
+    // saved, both stay as they were: the next sync downloads it again, with the rows that need it.
+    if (!lost) {
+      await db.write(async (tx) => {
+        await tx.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?), (?, ?)', [KEYS.pull, changes.serverTime, KEYS.late, JSON.stringify(changes.late)]);
+      });
+    }
     steps = { ...steps, ...changes.steps };
+    for (const [key, n] of Object.entries(failed)) steps[key] = `${n} could not be saved.`;
     const waiting = Object.keys(changes.late).length;
     if (waiting) message = `${waiting} part(s) could not be downloaded. Sync will try again.`;
-    if (failed) message = `${failed} change(s) from the cloud could not be saved on this phone.`;
+    if (lost) message = `${lost} change(s) from the cloud could not be saved on this phone. Sync will try again.`;
     await refreshLicense(db); // brings the SMS credit too
   } catch (error) {
     message = error instanceof Error ? error.message : 'Sync did not finish. Try again.';
