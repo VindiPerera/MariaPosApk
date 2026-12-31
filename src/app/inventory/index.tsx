@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,13 +9,20 @@ import { imageUri } from '@/services/productImages';
 import { listProducts, type ProductFilter, type ProductListItem } from '@/services/products';
 import { useReady } from '@/stores/app';
 import { BarcodeScanner } from '@/ui/BarcodeScanner';
-import { Button, Choice, Field, Message, Row } from '@/ui/components';
+import { Button, Choice, Field, Message, type IconName } from '@/ui/components';
 import { Text } from '@/ui/Text';
-import { colors, space } from '@/ui/theme';
+import { colors, radius, shadow, space, tint, useAccent } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 
 const PAGE = 50;
 const FILTERS = [{ value: 'all', label: 'All' }, { value: 'low', label: 'Low stock' }] as const;
+
+const LINKS: { icon: IconName; title: string; href: Href }[] = [
+  { icon: 'calendar-outline', title: 'Expiring soon', href: '/inventory/expiring' },
+  { icon: 'pricetags-outline', title: 'Categories', href: '/inventory/categories' },
+  { icon: 'calculator-outline', title: 'Taxes', href: '/inventory/taxes' },
+  { icon: 'document-outline', title: 'Import from CSV', href: '/inventory/import' },
+];
 
 export default function InventoryScreen() {
   const { db } = useReady();
@@ -40,6 +47,7 @@ export default function InventoryScreen() {
         onEndReached={() => { if (data && data.length >= limit) setLimit(limit + PAGE); }}
         ListHeaderComponent={
           <View style={styles.header}>
+            <Links />
             <Button title="Add product" onPress={() => router.push('/inventory/new')} />
             <Field label="Search name or barcode" value={search} onChangeText={find} autoCorrect={false} />
             <Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} />
@@ -48,19 +56,31 @@ export default function InventoryScreen() {
           </View>
         }
         ListEmptyComponent={data ? <Message kind="info" text={search || filter === 'low' ? 'Nothing found.' : 'No products yet.'} /> : undefined}
-        ListFooterComponent={
-          <View style={styles.header}>
-            <Row icon="calendar-outline" title="Expiring soon" onPress={() => router.push('/inventory/expiring')} />
-            <Row icon="pricetags-outline" title="Categories" onPress={() => router.push('/inventory/categories')} />
-            <Row icon="calculator-outline" title="Taxes" onPress={() => router.push('/inventory/taxes')} />
-            <Row icon="document-outline" title="Import from CSV" onPress={() => router.push('/inventory/import')} />
-          </View>
-        }
       />
       {scanning ? (
         <BarcodeScanner onClose={() => setScanning(false)} onScan={(code) => { setScanning(false); find(code); }} />
       ) : null}
     </>
+  );
+}
+
+/** The other inventory pages, side by side above the list. */
+function Links() {
+  const accent = useAccent();
+  return (
+    <View style={styles.links}>
+      {LINKS.map(({ icon, title, href }) => (
+        <Pressable
+          key={title}
+          onPress={() => router.push(href)}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+        >
+          <View style={[styles.linkIcon, { backgroundColor: tint(accent) }]}><Ionicons name={icon} size={22} color={accent} /></View>
+          <Text style={styles.linkText} maxFontSizeMultiplier={1.2}>{title}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
@@ -92,6 +112,14 @@ function ProductRow({ item }: { item: ProductListItem }) {
 const styles = StyleSheet.create({
   list: { padding: space.md, gap: space.sm, width: '100%', maxWidth: 672, alignSelf: 'center' },
   header: { gap: space.md, marginVertical: space.sm },
+  links: { flexDirection: 'row', gap: space.sm },
+  link: {
+    flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 2, borderRadius: radius.lg, borderWidth: 1,
+    borderColor: colors.border, backgroundColor: colors.surface, ...shadow,
+  },
+  linkIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  linkText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: colors.text, textAlign: 'center' },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.97 }] },
   row: {
     flexDirection: 'row', gap: space.md, padding: 12, alignItems: 'center', borderRadius: 12, borderWidth: 1,
     borderColor: colors.border, backgroundColor: colors.surface,

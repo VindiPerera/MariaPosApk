@@ -19,10 +19,20 @@ test('seeds default rows once and creates no default login', async () => {
   const db = await createTestDb();
   await migrate(db);
   expect(await db.get('PRAGMA user_version')).toEqual({ user_version: LATEST_VERSION });
-  expect(await count(db, 'categories')).toBe(6);
+  expect(await count(db, 'categories')).toBe(0);
   expect(await count(db, 'tax_classes')).toBe(1);
   expect(await count(db, 'bank_accounts')).toBe(1);
   expect(await count(db, 'users')).toBe(0);
+});
+
+test('an update removes the old default categories, but not those in use, renamed or made by the shop', async () => {
+  const db = await createTestDb();
+  await db.run(`INSERT INTO categories (id, name, updated_at) VALUES (1, 'Electronics', '2000-01-01T00:00:00'), (2, 'Food & Beverages', '2000-01-01T00:00:00'),
+    (3, 'Toys', '2000-01-01T00:00:00'), (4, 'Clothing', '2026-05-01T00:00:00')`);
+  await db.run("INSERT INTO products (name, price, category_id) VALUES ('Rice', 250, 2)");
+  await db.run('PRAGMA user_version = 4');
+  await migrate(db);
+  expect(await db.all('SELECT name FROM categories ORDER BY id')).toEqual([{ name: 'Food & Beverages' }, { name: 'Toys' }, { name: 'Clothing' }]);
 });
 
 test('refuses data from a newer app version', async () => {
