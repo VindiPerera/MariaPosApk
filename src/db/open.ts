@@ -1,3 +1,4 @@
+import { isRunningInExpoGo } from 'expo';
 import { getRandomBytesAsync, randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
@@ -6,6 +7,8 @@ import { migrate } from './migrations';
 import type { SqlDriver, SqlValue } from './types';
 
 const FIRST_NAME = 'mariapos.db';
+/** Expo Go has no encryption. It is allowed there for trying the app while developing, never in an installed APK. */
+const UNENCRYPTED = __DEV__ && isRunningInExpoGo();
 const KEY_NAME = 'db_key';
 /** Which file is in use. A restore builds a new file and then changes only this, so it can never stop halfway. */
 const FILE_NAME = 'db_name';
@@ -63,10 +66,10 @@ async function connect(name: string): Promise<Open> {
   const connection = await SQLite.openDatabaseAsync(name);
   try {
     // Without SQLCipher, PRAGMA key is silently ignored and the data would be stored unencrypted
-    if (!(await connection.getFirstAsync('PRAGMA cipher_version'))) {
-      throw new Error('This build has no database encryption. Install the full app, not Expo Go.');
+    if (!UNENCRYPTED) {
+      if (!(await connection.getFirstAsync('PRAGMA cipher_version'))) throw new Error('This build has no database encryption. Install the full app.');
+      await connection.execAsync(`PRAGMA key = "x'${await databaseKey()}'"`);
     }
-    await connection.execAsync(`PRAGMA key = "x'${await databaseKey()}'"`);
     try {
       await connection.getFirstAsync('SELECT COUNT(*) FROM sqlite_master');
     } catch {
