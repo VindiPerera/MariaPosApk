@@ -41,7 +41,8 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
-    "start": "expo start --dev-client",
+    "start": "node init && expo start --dev-client",
+    "go": "expo start --go",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",

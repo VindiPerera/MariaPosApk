@@ -20,7 +20,7 @@ it, installed apps can never be updated. A build without the key is signed with 
 
 A phone with a test APK (debug key) refuses the release APK: uninstall the test app first, which deletes its data.
 
-Expo Go cannot run this app, because it has no database encryption.
+To try the app in Expo Go, run `npm run go`. There the test data is not encrypted, and Bluetooth printing, waiter phones and backups do not work.
 
 ## Checks
 
