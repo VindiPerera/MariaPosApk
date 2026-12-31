@@ -36,7 +36,7 @@ export interface Changes { rows: Record<Key, Row[]>; variants: Row | null; serve
  * with a time that was already read. Every download starts this much earlier; rows that are already here change nothing.
  */
 const OVERLAP_MS = 5 * 60_000;
-const earlier = (time: string) => utcNow(new Date(Math.max(0, Date.parse(`${time}Z`) - OVERLAP_MS)));
+export const earlier = (time: string) => utcNow(new Date(Math.max(0, Date.parse(`${time}Z`) - OVERLAP_MS)));
 
 /** Downloads everything that changed since `since`, and a little before it. Lists that failed last time start from where they stopped. */
 export async function fetchChanges(get: Fetch, lastTime: string, lateBefore: Late = {}): Promise<Changes> {
