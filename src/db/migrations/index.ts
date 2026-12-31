@@ -4,7 +4,7 @@ import { BASE_SCHEMA } from './001_base';
 import { RESTAURANT_SCHEMA } from './002_restaurant';
 import { RETURNS_SCHEMA } from './003_returns';
 import { CUSTOMERS_SCHEMA } from './004_customers';
-import { seedDefaults } from './seed';
+import { removeOldCategories, seedDefaults } from './seed';
 
 type Migration = (tx: SqlDriver) => Promise<void>;
 
@@ -17,6 +17,7 @@ const MIGRATIONS: Migration[] = [
   (tx) => tx.exec(RESTAURANT_SCHEMA),
   (tx) => tx.exec(RETURNS_SCHEMA),
   (tx) => tx.exec(CUSTOMERS_SCHEMA),
+  removeOldCategories,
 ];
 
 export const LATEST_VERSION = MIGRATIONS.length;
