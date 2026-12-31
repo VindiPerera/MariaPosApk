@@ -26,7 +26,7 @@ const user = (role: Actor['role']): Actor => ({ id: 1, username: 'x', role, perm
 const show = (over: { licensed?: boolean; needsSetup?: boolean; waiter?: boolean; user?: Actor | null }) => act(async () => useApp.setState({
   user: over.user ?? null, start: async () => undefined, reload: async () => undefined,
   phase: {
-    status: 'ready', db: {}, settings: { bill_name: 'Shop', primary_color: '#c62828' }, needsSetup: !!over.needsSetup,
+    status: 'ready', db: {}, settings: { bill_name: 'Shop', theme_accent: '#c62828', theme_background: '#f5f5f5' }, needsSetup: !!over.needsSetup,
     license: { valid: !!over.licensed }, waiter: over.waiter ? { host: '192.168.1.2', port: 1, pin: '1' } : null,
   } as never,
 }));
@@ -64,6 +64,16 @@ test('the waiter page opens from the license page, and goes back to it', async (
   expect(router.canGoBack()).toBe(true);
   await act(async () => router.back());
   expect(openPage()).toBe('/license');
+});
+
+test('the top bar shows the page name, and its back button goes back', async () => {
+  await begin({ licensed: true, user: user('cashier') });
+  expect(screen.getByText('Shop')).toBeTruthy();
+  expect(screen.queryByLabelText('Back')).toBeNull();
+  await act(async () => router.push('/till'));
+  expect(screen.getByText('Till')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Back'));
+  expect(openPage()).toBe('/');
 });
 
 test('a page a cashier may not see does not open', async () => {

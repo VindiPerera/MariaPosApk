@@ -7,7 +7,8 @@ import { can } from '@/services/permissions';
 import { useApp } from '@/stores/app';
 import { Body, Button, Card, Screen } from '@/ui/components';
 import { Background } from '@/ui/Background';
-import { colors, useAccent, useBackground } from '@/ui/theme';
+import { useBackground } from '@/ui/theme';
+import { TopBar } from '@/ui/TopBar';
 import { useAutoSignOut } from '@/ui/useAutoSignOut';
 
 SplashScreen.preventAutoHideAsync();
@@ -28,7 +29,6 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 
 export default function RootLayout() {
   const { phase, user, start, reload } = useApp();
-  const accent = useAccent();
   const background = useBackground();
   const touched = useAutoSignOut();
 
@@ -66,8 +66,7 @@ export default function RootLayout() {
       <StatusBar style={signedIn || waiter ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: accent },
-          headerTintColor: colors.onAccent,
+          header: (props) => <TopBar {...props} />,
           contentStyle: { backgroundColor: background },
         }}
       >

@@ -6,7 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage } from '@/stores/app';
 import { Text } from './Text';
-import { colors, radius, shadow, space, tint, TOUCH_HEIGHT, useAccent, useTextColor } from './theme';
+import { colors, radius, shadow, space, tint, TOP_BAR_HEIGHT, TOUCH_HEIGHT, useAccent, useTextColor } from './theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -14,7 +14,7 @@ export type IconName = ComponentProps<typeof Ionicons>['name'];
 export function Screen({ children, centered }: { children: ReactNode; centered?: boolean }) {
   const insets = useSafeAreaInsets();
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={centered ? 0 : 56 + insets.top}>
+    <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={centered ? 0 : TOP_BAR_HEIGHT + insets.top}>
       <ScrollView
         style={styles.flex}
         keyboardShouldPersistTaps="handled"
