@@ -12,7 +12,7 @@ test('creates every retail and restaurant table and index', async () => {
   const rows = await db.all<{ type: string; n: number }>(
     "SELECT type, COUNT(*) AS n FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' GROUP BY type",
   );
-  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 44, index: 86 });
+  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 45, index: 87 });
 });
 
 test('seeds default rows once and creates no default login', async () => {
@@ -30,6 +30,7 @@ test('an update removes the old default categories, but not those in use, rename
   await db.run(`INSERT INTO categories (id, name, updated_at) VALUES (1, 'Electronics', '2000-01-01T00:00:00'), (2, 'Food & Beverages', '2000-01-01T00:00:00'),
     (3, 'Toys', '2000-01-01T00:00:00'), (4, 'Clothing', '2026-05-01T00:00:00')`);
   await db.run("INSERT INTO products (name, price, category_id) VALUES ('Rice', 250, 2)");
+  await db.run('DROP TABLE cloud_sales');
   await db.run('PRAGMA user_version = 4');
   await migrate(db);
   expect(await db.all('SELECT name FROM categories ORDER BY id')).toEqual([{ name: 'Food & Beverages' }, { name: 'Toys' }, { name: 'Clothing' }]);

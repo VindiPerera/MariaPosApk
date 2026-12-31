@@ -7,6 +7,9 @@ const ONCE = ['stock_adjustments', 'stock_history', 'supplier_credit_payments', 
 export class FakeCloud {
   tables: Record<string, Map<string, Row & { synced: string }>> = {};
   sales = new Map<string, Row>();
+  /** Like a panel from before phones could download sales. */
+  oldPanel = false;
+  salesPage = 500;
   texts: string[] = [];
   requests: string[] = [];
   bodies: Row[] = [];
@@ -32,7 +35,7 @@ export class FakeCloud {
     for (const s of list('sales')) {
       const key = String(s.invoice_number);
       if (!this.sales.has(key) && s.customer_phone && s.payment_method !== 'cash_return') this.texts.push(key);
-      this.sales.set(key, s);
+      this.sales.set(key, { ...s, synced: this.now() });
     }
     for (const key of NEWEST) {
       for (const r of list(key)) {
@@ -68,6 +71,14 @@ export class FakeCloud {
       const data = JSON.parse(String(init.body)) as Row;
       this.bodies.push(data);
       this.push(data);
+    } else if (path === 'sales/changes') {
+      if (this.oldPanel) return { status: 404, ok: false, json: async () => ({}) } as Response;
+      const [since, after] = [searchParams.get('since')!, Number(searchParams.get('after'))];
+      const found = [...this.sales.values()].map((s, n) => ({ ...s, id: n + 1 }) as Row).filter((s) => String(s.synced) >= since && Number(s.id) > after).slice(0, this.salesPage);
+      body = {
+        status: 'ok', server_time: this.now(), next: found.length === this.salesPage ? found[found.length - 1].id : null,
+        sales: found.map((s) => ({ ...s, items: this.rows('sale_items').filter((i) => i.invoice_number === s.invoice_number) })),
+      };
     } else if (path.endsWith('/changes')) {
       const key = path.split('/')[0].replace(/-/g, '_');
       const since = searchParams.get('since')!;

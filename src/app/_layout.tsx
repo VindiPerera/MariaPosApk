@@ -103,6 +103,7 @@ export default function RootLayout() {
           <Stack.Screen name="till/index" options={{ title: 'Till' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_process_returns')}>
+          <Stack.Screen name="sales/other/[id]" options={{ title: 'Bill from another device' }} />
           <Stack.Screen name="sales/returns" options={{ title: 'Returns' }} />
           <Stack.Screen name="sales/return/[id]" options={{ title: 'Return items' }} />
         </Stack.Protected>
