@@ -6,7 +6,7 @@ import { getLicenseStatus, refreshLicense, type LicenseStatus } from '@/services
 import type { Actor } from '@/services/permissions';
 import { loadSettings, type Settings } from '@/services/settings';
 import { syncFinished } from '@/services/sync';
-import { hasUsers } from '@/services/users';
+import { addAdmin2, hasUsers } from '@/services/users';
 import { loadWaiterLink, type WaiterLink } from '@/services/waiterClient';
 
 type Phase =
@@ -34,6 +34,7 @@ interface AppStore {
 
 const readState = async (db: Database) => {
   const [settings, license, anyUser, waiter] = await Promise.all([loadSettings(db), getLicenseStatus(db), hasUsers(db), loadWaiterLink(db)]);
+  if (anyUser) await addAdmin2(db);
   return { status: 'ready' as const, db, settings, license, needsSetup: !anyUser, waiter };
 };
 

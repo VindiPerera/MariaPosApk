@@ -2,7 +2,7 @@ import { BASE_SCHEMA } from '@/db/migrations/001_base';
 import { RESTAURANT_SCHEMA } from '@/db/migrations/002_restaurant';
 import { LATEST_VERSION, migrate } from '@/db/migrations';
 import { getShiftSummary } from '@/services/shifts';
-import { createTestDb } from './testDb';
+import { createTestDb, UNDO_008 } from './testDb';
 
 const count = async (db: Awaited<ReturnType<typeof createTestDb>>, table: string) =>
   (await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))!.n;
@@ -12,7 +12,7 @@ test('creates every retail and restaurant table and index', async () => {
   const rows = await db.all<{ type: string; n: number }>(
     "SELECT type, COUNT(*) AS n FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' GROUP BY type",
   );
-  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 45, index: 87 });
+  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 53, index: 90 });
 });
 
 test('seeds default rows once and creates no default login', async () => {
@@ -31,6 +31,8 @@ test('an update removes the old default categories, but not those in use, rename
     (3, 'Toys', '2000-01-01T00:00:00'), (4, 'Clothing', '2026-05-01T00:00:00')`);
   await db.run("INSERT INTO products (name, price, category_id) VALUES ('Rice', 250, 2)");
   await db.run('DROP TABLE cloud_sales');
+  await db.run('ALTER TABLE sale_items DROP COLUMN is_parcel');
+  await db.write((tx) => tx.exec(UNDO_008));
   await db.run('PRAGMA user_version = 4');
   await migrate(db);
   expect(await db.all('SELECT name FROM categories ORDER BY id')).toEqual([{ name: 'Food & Beverages' }, { name: 'Toys' }, { name: 'Clothing' }]);

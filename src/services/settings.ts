@@ -59,6 +59,11 @@ export const SETTING_DEFAULTS = {
   sms_credits_remaining: '0',
   waiter_api_enabled: '0',
   waiter_api_pin: '',
+  /** Belongs to this phone, like the printers. */
+  scale_enabled: '0',
+  scale_port: '4001',
+  scale_unit: 'kg',
+  sms_credit_payment_enabled: '1',
   last_backup_at: '',
   // Mobile only
   barcode_paper: 'a4',
@@ -153,6 +158,8 @@ function validate(key: SettingKey, value: string) {
     barcode_gap_y: [millimetres(0, 50), 'The gap must be from 0 to 50 mm.'],
     barcode_paper: [value === 'a4' || value === 'roll', 'Choose the paper.'],
     waiter_api_pin: [/^\d{6}$/.test(value), 'The waiter PIN must have 6 digits.'],
+    scale_port: [wholeNumber(1024, 65535) && value !== '8765', 'The port must be from 1024 to 65535, and not 8765.'],
+    scale_unit: [value === 'kg' || value === 'g', 'Choose the unit of the scale.'],
     theme_accent: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
     theme_background: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],
     theme_text: [/^#[0-9a-f]{6}$/i.test(value), 'Choose a color.'],

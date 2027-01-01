@@ -5,6 +5,7 @@ import { logAction } from './audit';
 import { can, type Actor } from './permissions';
 import { allocate, settleParts, settleSql, toMoney, type SettleMethod, type SettlePart } from './settlement';
 import { requireShift } from './shifts';
+import { visible, type SalesLimit, type Visible } from './salesLimit';
 import { utcNow } from './time';
 
 export interface Customer { id: number; name: string; phone: string | null }
@@ -42,23 +43,23 @@ async function insertCustomer(tx: SqlDriver, c: CustomerInput): Promise<number> 
 }
 
 // Counted per customer from their own rows, so bills and debts never multiply each other
-const DETAILS = `
+const details = ({ sales, returns }: Visible) => `
   SELECT c.id, c.name, COALESCE(c.phone, '') AS phone, COALESCE(c.email, '') AS email, COALESCE(c.address, '') AS address,
-    COALESCE(c.notes, '') AS notes, (SELECT COUNT(*) FROM sales WHERE customer_id = c.id AND deleted = 0) AS bills,
-    (SELECT COALESCE(SUM(total_amount), 0) FROM sales WHERE customer_id = c.id AND deleted = 0)
-      - (SELECT COALESCE(SUM(r.total_refund_amount), 0) FROM sales_returns r JOIN sales s ON s.id = r.original_sale_id
+    COALESCE(c.notes, '') AS notes, (SELECT COUNT(*) FROM ${sales} WHERE customer_id = c.id AND deleted = 0) AS bills,
+    (SELECT COALESCE(SUM(total_amount), 0) FROM ${sales} WHERE customer_id = c.id AND deleted = 0)
+      - (SELECT COALESCE(SUM(r.total_refund_amount), 0) FROM ${returns} r JOIN ${sales} s ON s.id = r.original_sale_id
           WHERE s.customer_id = c.id AND r.deleted = 0) AS spent,
     (SELECT COALESCE(SUM(remaining_amount), 0) FROM credit_bills WHERE customer_id = c.id AND deleted = 0) AS owed,
     COALESCE((SELECT points_balance FROM loyalty_accounts WHERE customer_id = c.id), 0) AS points
   FROM customers c WHERE c.deleted = 0`;
 
-export const listCustomers = (db: Database, search: string, limit = 50) =>
+export const listCustomers = (db: Database, search: string, limit = 50, salesLimit?: SalesLimit | null) =>
   db.all<CustomerDetails>(
-    `${DETAILS} AND (c.name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\' OR c.email LIKE ?1 ESCAPE '\\')
+    `${details(visible(salesLimit))} AND (c.name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\' OR c.email LIKE ?1 ESCAPE '\\')
      ORDER BY c.name COLLATE NOCASE, c.id LIMIT ?2`, [likeOf(search), limit],
   );
 
-export const getCustomer = (db: Database, id: number) => db.get<CustomerDetails>(`${DETAILS} AND c.id = ?`, [id]);
+export const getCustomer = (db: Database, id: number, salesLimit?: SalesLimit | null) => db.get<CustomerDetails>(`${details(visible(salesLimit))} AND c.id = ?`, [id]);
 
 const requireCustomers = (actor: Actor) => { if (!can(actor, 'can_manage_customers')) throw new Error('You are not allowed to change customers.'); };
 
@@ -91,9 +92,9 @@ export async function deleteCustomer(db: Database, actor: Actor, id: number): Pr
 }
 
 export interface CustomerBill { id: number; invoice_number: string; sale_date: string; total_amount: number; payment_method: string }
-export const listCustomerBills = (db: Database, customerId: number, limit = 50) =>
+export const listCustomerBills = (db: Database, customerId: number, limit = 50, salesLimit?: SalesLimit | null) =>
   db.all<CustomerBill>(
-    'SELECT id, invoice_number, sale_date, total_amount, payment_method FROM sales WHERE customer_id = ? AND deleted = 0 ORDER BY id DESC LIMIT ?', [customerId, limit],
+    `SELECT id, invoice_number, sale_date, total_amount, payment_method FROM ${visible(salesLimit).sales} WHERE customer_id = ? AND deleted = 0 ORDER BY id DESC LIMIT ?`, [customerId, limit],
   );
 
 export interface PointsRow { type: string; points: number; note: string; created_at: string }

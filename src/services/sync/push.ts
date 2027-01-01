@@ -60,7 +60,7 @@ const PRODUCTS = `
     p.is_unlimited, p.product_type, p.unit, NULLIF(p.expire_date, '') AS expire_date, p.is_active, p.deleted, p.updated_at,
     t.uuid AS tax_class_uuid, p.hsn_sac_code, COALESCE(p.has_variants, 0) AS has_variants, p.parent_uuid, p.variant_options, p.variant_attributes, p.variant_label
   FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN tax_classes t ON t.id = p.tax_class_id
-  WHERE p.updated_at >= ?1 ORDER BY p.has_variants DESC, p.id`;
+  WHERE p.updated_at >= ?1 AND COALESCE(p.store_only, 0) = 0 ORDER BY p.has_variants DESC, p.id`;
 
 const stockChanges = (filter: string) => `
   SELECT h.uuid, p.uuid AS product_uuid, h.quantity_change, h.change_type, h.reason, u.username AS cashier, h.updated_at, h.deleted

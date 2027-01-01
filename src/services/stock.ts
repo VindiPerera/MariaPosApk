@@ -26,6 +26,10 @@ export interface StockChange {
   restore?: Allocation[];
   /** Set when the stock comes from a supplier's delivery. */
   batch?: BatchDetails;
+  /** Price and cost of stock that is added, when they are not the product's own. */
+  values?: { price: number; cost: number };
+  /** Takes stock that sells at this price first. */
+  sellingPrice?: number;
 }
 
 /**
@@ -56,7 +60,7 @@ export async function changeStock(tx: SqlDriver, change: StockChange) {
   // phone's price is the newest and undo a price change made on another device.
   await tx.run('UPDATE products SET stock_quantity = ROUND(stock_quantity + ?, 6) WHERE id = ?', [quantity, productId]);
 
-  if (quantity < 0) return takeFromBatches(tx, productId, -quantity, product.cost, now);
+  if (quantity < 0) return takeFromBatches(tx, productId, -quantity, product.cost, now, change.sellingPrice);
   if (change.restore) {
     for (const [batchId, amount] of change.restore) {
       await tx.run(
@@ -65,7 +69,7 @@ export async function changeStock(tx: SqlDriver, change: StockChange) {
       );
     }
   } else {
-    await addBatch(tx, productId, quantity, product.cost, product.price, change.batch?.receivedAt ?? localNow(), change.batch);
+    await addBatch(tx, productId, quantity, change.values?.cost ?? product.cost, change.values?.price ?? product.price, change.batch?.receivedAt ?? localNow(), change.batch);
   }
   return { unitCost: product.cost, allocations: [] as Allocation[] };
 }
@@ -104,12 +108,13 @@ export async function applyRemoteStock(tx: SqlDriver, change: {
 }
 
 /** Takes the soonest-expiring stock first, then the oldest. Returns the average cost of what was taken. */
-async function takeFromBatches(tx: SqlDriver, productId: number, quantity: number, productCost: number, now: string) {
+async function takeFromBatches(tx: SqlDriver, productId: number, quantity: number, productCost: number, now: string, sellingPrice?: number) {
   const batches = await tx.all<{ id: number; remaining: number; unit_cost: number }>(
-    `SELECT id, quantity_remaining AS remaining, unit_cost FROM stock_batches
-     WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0
-     ORDER BY COALESCE(NULLIF(expire_date, ''), '9999-12-31'), received_at, id`,
-    [productId],
+    `SELECT b.id, b.quantity_remaining AS remaining, b.unit_cost FROM stock_batches b JOIN products p ON p.id = b.product_id
+     WHERE b.product_id = ?1 AND b.quantity_remaining > 0 AND b.deleted = 0
+     ORDER BY ?2 IS NOT NULL AND ABS(CASE WHEN b.unit_price > 0 THEN b.unit_price ELSE p.price END - ?2) >= 0.005,
+       COALESCE(NULLIF(b.expire_date, ''), '9999-12-31'), b.received_at, b.id`,
+    [productId, sellingPrice ?? null],
   );
   const allocations: Allocation[] = [];
   let left = quantity;

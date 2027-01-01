@@ -4,15 +4,18 @@ import { useCallback, useState } from 'react';
 import { FlatList, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  chargeFor, findByBarcode, getTotals, listPopular, listSellable, listSellableVariants, type OrderType, type Sellable,
+  chargeFor, FAVOURITE, findByBarcode, getPriceTiers, getTotals, listPopular, listSellable, listSellableVariants, pricesLeft, unitDiscount, type OrderType, type PriceTier, type Sellable,
 } from '@/services/cart';
 import { listCategories } from '@/services/categories';
 import { formatMoney } from '@/services/money';
 import { formatQuantity } from '@/services/numbers';
 import { imageUri } from '@/services/productImages';
-import { useReady } from '@/stores/app';
+import { findSaleId, getOpenBill } from '@/services/sales';
+import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { BarcodeScanner } from '@/ui/BarcodeScanner';
+import { CalculatorSheet } from '@/ui/CalculatorSheet';
+import { confirm } from '@/ui/confirm';
 import { Button, Choice, Field, Message, Row, Toggle, useAction } from '@/ui/components';
 import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
@@ -33,12 +36,15 @@ function Billing() {
   const { db, settings } = useReady();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const user = useUser();
   const cart = useCart();
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [scanning, setScanning] = useState(false);
   const [variants, setVariants] = useState<{ name: string; items: Sellable[] } | null>(null);
   const [weighing, setWeighing] = useState<Sellable | null>(null);
+  const [prices, setPrices] = useState<{ product: Sellable; tiers: PriceTier[] } | null>(null);
+  const [calculating, setCalculating] = useState(false);
   const { error, run } = useAction({ everyTap: true });
   const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
   const { data: popular } = useLoad(useCallback(() => listPopular(db), [db]), { live: true });
@@ -46,21 +52,37 @@ function Billing() {
   const { data: products, error: loadError } = useLoad(loadProducts, { live: true });
   const { data: categories } = useLoad(loadCategories, { live: true });
 
+  const chips = (categories ?? []).map((c) => ({ value: String(c.id), label: c.name, favourite: c.name.trim().toUpperCase() === FAVOURITE }));
   const restaurant = settings.restaurant_mode === '1';
   const tables = restaurant && settings.table_management_enabled === '1';
   const columns = Math.max(2, Math.floor(width / 180));
   const totals = getTotals(
-    cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : chargeFor(settings, restaurant ? cart.orderType : null));
+    cart.lines, settings, cart.billDiscount, cart.waiveCharge || cart.bill ? null : chargeFor(settings, restaurant ? cart.orderType : null), { extras: cart.extras });
 
   const pick = async (product: Sellable) => {
     if (product.has_variants) setVariants({ name: product.name, items: await listSellableVariants(db, product.id) });
     else if (product.unit !== null) setWeighing(product);
-    else await cart.add(product, 1);
+    else {
+      const wholesale = cart.wholesale && !restaurant && product.wholesale_price > 0;
+      const tiers = wholesale || product.is_unlimited ? [] : pricesLeft(useCart.getState().lines, product.id, await getPriceTiers(db, product.id));
+      if (tiers.length > 1) setPrices({ product, tiers });
+      else await cart.add(product, 1);
+    }
+  };
+  /** Opens a saved bill by its number, to add more products. */
+  const openSaved = async (code: string) => {
+    const id = await findSaleId(db, code);
+    if (!id) return false;
+    const bill = await getOpenBill(db, user, id);
+    confirm(`Open bill ${bill.invoice_number}?`, `${bill.items.length} item(s), ${formatMoney(bill.total, settings)}. You can add more products to it.`, 'Open bill',
+      () => void run(async () => { await cart.openBill(bill); setSearch(''); }));
+    return true;
   };
   const scan = (code: string) => {
     setScanning(false);
     void run(async () => {
       const product = await findByBarcode(db, code);
+      if (!product && await openSaved(code)) return;
       if (!product) throw new Error(`No product has the barcode ${code}.`);
       await pick(product);
     });
@@ -84,13 +106,20 @@ function Billing() {
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           <View style={styles.header}>
-            {restaurant ? <Choice label="Order" value={cart.orderType} options={ORDER_TYPES} onChange={changeType} /> : null}
+            {cart.bill ? (
+              <Row icon="receipt-outline" title={`Adding to bill ${cart.bill.invoice_number}`} subtitle={`Paid before: ${formatMoney(cart.bill.total, settings)}. Tap to see it.`} onPress={() => router.push('/billing/cart')} />
+            ) : null}
+            {restaurant && !cart.bill ? <Choice label="Order" value={cart.orderType} options={ORDER_TYPES} onChange={changeType} /> : null}
             {cart.table ? <Row icon="restaurant-outline" title={`Table ${cart.table.number}`} subtitle="Tap to change the table" onPress={() => router.push('/tables')} /> : null}
-            <Field label="Search name or barcode" value={search} onChangeText={setSearch} autoCorrect={false} />
+            <Field
+              label="Search name, barcode or bill number" value={search} onChangeText={setSearch} autoCorrect={false} returnKeyType="search"
+              onSubmitEditing={() => void run(async () => { if (search.trim()) await openSaved(search); })}
+            />
             <View style={styles.gap2}>
               <View style={styles.flex}><Button title="Scan barcode" icon="barcode-outline" variant="secondary" onPress={() => setScanning(true)} /></View>
               <View style={styles.flex}><Button title="Price check" icon="pricetag-outline" variant="secondary" onPress={() => router.push('/billing/prices')} /></View>
             </View>
+            <Button title="Calculator" icon="calculator-outline" variant="secondary" onPress={() => setCalculating(true)} />
             {popular?.length && !search.trim() && !categoryId ? (
               <View style={styles.popular}>
                 <Text style={styles.popularTitle}>Popular</Text>
@@ -109,7 +138,7 @@ function Billing() {
             ) : null}
             <Choice
               label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
-              options={[{ value: '', label: 'All' }, ...(categories ?? []).map((c) => ({ value: String(c.id), label: c.name }))]}
+              options={[...chips.filter((c) => c.favourite), { value: '', label: 'All' }, ...chips.filter((c) => !c.favourite)]}
             />
             {restaurant ? null : <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />}
             <Message text={loadError} />
@@ -120,8 +149,8 @@ function Billing() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + space.sm }]}>
         <Message text={error} />
         <Button
-          title={cart.lines.length ? `${cart.lines.length} item(s)  •  ${formatMoney(totals.total, settings)}  •  View bill` : 'The bill is empty'}
-          disabled={!cart.lines.length} onPress={() => router.push('/billing/cart')}
+          title={cart.lines.length || cart.bill ? `${cart.lines.length} ${cart.bill ? 'new ' : ''}item(s)  •  ${formatMoney(totals.total, settings)}  •  View bill` : 'The bill is empty'}
+          disabled={!cart.lines.length && !cart.bill} onPress={() => router.push('/billing/cart')}
         />
       </View>
 
@@ -138,7 +167,26 @@ function Billing() {
         </Sheet>
       ) : null}
       {weighing ? (
-        <QuantitySheet title={weighing.name} unit={weighing.unit} onSave={(quantity) => cart.add(weighing, quantity)} onClose={() => setWeighing(null)} />
+        <QuantitySheet
+          title={weighing.name} unit={weighing.unit}
+          unitPrice={(() => {
+            const price = cart.wholesale && !restaurant && weighing.wholesale_price > 0 ? weighing.wholesale_price : weighing.price;
+            return price - unitDiscount(price, weighing.discount_type, weighing.discount_value);
+          })()}
+          onSave={(quantity) => cart.add(weighing, quantity)} onClose={() => setWeighing(null)}
+        />
+      ) : null}
+      {calculating ? <CalculatorSheet onClose={() => setCalculating(false)} /> : null}
+      {prices ? (
+        <Sheet title={prices.product.name} onClose={() => setPrices(null)}>
+          <Message kind="info" text="This product has more than one price. Which price?" />
+          {prices.tiers.map((t) => (
+            <Button
+              key={t.price} variant="secondary" disabled={t.quantity <= 0} title={`${formatMoney(t.price, settings)}  (${t.quantity > 0 ? `${formatQuantity(t.quantity)} left` : 'none left'})`}
+              onPress={() => { setPrices(null); void run(() => cart.add(prices.product, 1, undefined, t.price)); }}
+            />
+          ))}
+        </Sheet>
       ) : null}
     </View>
   );

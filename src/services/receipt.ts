@@ -1,3 +1,4 @@
+import { EXTRA_LABELS } from './cart';
 import type { CreditBill, CreditPayment, CustomerDetails } from './customers';
 import { formatOrderNumber, type KotTicket } from './kot';
 import { code128 } from './labels';
@@ -5,41 +6,44 @@ import { formatMoney } from './money';
 import { formatQuantity } from './numbers';
 import { formatCell, type Cell, type Table } from './reports';
 import type { ReturnSlip } from './returns';
-import type { Bill } from './sales';
+import type { Bill, BillItem } from './sales';
 import type { Settings } from './settings';
 import type { ShiftSummary } from './shifts';
 import type { Delivery, DeliveryLine } from './suppliers';
 
 const EN = {
-  phone: 'Tel', copy: 'COPY', provisional: 'PROVISIONAL BILL', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
+  phone: 'Tel', copy: 'DUPLICATE / REPRINT', copyNote: 'NOT FOR OFFICIAL USE', provisional: 'PROVISIONAL BILL', provisionalNote: 'NOT A TAX INVOICE', invoice: 'Invoice No', date: 'Date', customer: 'Customer',
   cashier: 'Cashier', table: 'Table', qty: 'Qty', price: 'Price', total: 'Total', item: 'Item',
   cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque', credit: 'Credit', split_payment: 'Split payment',
   subtotal: 'Subtotal', discount: 'Discount', service: 'Service charge', delivery: 'Delivery charge', takeaway: 'Takeaway charge',
-  grand: 'TOTAL', paymethod: 'Payment Method', creditsale: 'CREDIT SALE', paid: 'Paid Amount', due: 'Amount due', balance: 'Balance',
-  taxNo: 'Tax No', walkIn: 'Walk-in Customer',
+  grand: 'TOTAL', paymethod: 'Payment Method', creditsale: 'CREDIT SALE', paid: 'Paid Amount', due: 'Amount Due', balance: 'Total Balance',
+  taxNo: 'GSTIN/VAT Reg', customerPhone: 'Phone', order: 'ORDER #', itemDiscount: 'D/Pric', itemDiscounts: 'Total D/Price', invoiceShort: 'Inv No',
 };
 type Labels = typeof EN;
 
 // Wording from the desktop. Words it does not translate stay in English.
 const SI: Partial<Labels> = {
-  phone: 'දුරකථන', copy: 'අනුපිටපත', invoice: 'ඉන්වොයිස් අංකය', date: 'දිනය', customer: 'පාරිභෝගිකයා', cashier: 'මුදල්කරු',
+  phone: 'දුරකථන', copy: 'අනුපිටපත', invoice: 'ඉන්වොයිස් අංකය', invoiceShort: 'ඉන්වොයිස් අංකය', customerPhone: 'දුරකථන', date: 'දිනය', customer: 'පාරිභෝගිකයා', cashier: 'මුදල්කරු',
   qty: 'ප්\u200dරමාණය', price: 'මිල', total: 'එකතුව', item: 'භාණ්ඩය', cash: 'මුදල්', card: 'කාඩ්පත', bank_transfer: 'බැංකු හුවමාරුව',
   cheque: 'චෙක්පත', credit: 'ණය', split_payment: 'බෙදුණු ගෙවීම්', subtotal: 'උප එකතුව', discount: 'වට්ටම', grand: 'මුළු එකතුව',
   paymethod: 'ගෙවීම් ක්\u200dරමය', creditsale: 'ණය විකිණීම', paid: 'ගෙවූ මුදල', due: 'ගෙවිය යුතු මුදල', balance: 'ශේෂය',
 };
 const TA: Partial<Labels> = {
-  phone: 'தொலைபேசி', copy: 'நகல்', invoice: 'விலைப்பட்டியல் எண்', date: 'திகதி', customer: 'வாடிக்கையாளர்', cashier: 'காசாளர்',
+  phone: 'தொலைபேசி', copy: 'நகல்', invoice: 'விலைப்பட்டியல் எண்', invoiceShort: 'விலைப்பட்டியல் எண்', customerPhone: 'தொலைபேசி', date: 'திகதி', customer: 'வாடிக்கையாளர்', cashier: 'காசாளர்',
   qty: 'அளவு', price: 'விலை', total: 'மொத்தம்', item: 'பொருள்', cash: 'பணம்', card: 'அட்டை', bank_transfer: 'வங்கி பரிமாற்றம்',
   cheque: 'காசோலை', credit: 'கடன்', split_payment: 'பிரிக்கப்பட்ட கட்டணம்', subtotal: 'உப மொத்தம்', discount: 'தள்ளுபடி', grand: 'மொத்தம்',
   paymethod: 'கட்டண முறை', creditsale: 'கடன் விற்பனை', paid: 'செலுத்தியது', due: 'நிலுவை', balance: 'மீதி',
 };
 const labelsFor = (settings: Settings): Labels => ({ ...EN, ...(settings.bill_language === 'si' ? SI : settings.bill_language === 'ta' ? TA : {}) });
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`).replace(/\r?\n/g, '<br>');
 
 /** Roll width in millimetres: 58 for the narrow paper setting, otherwise 80. */
 export const paperWidth = (settings: Settings) => (Number(settings.bill_width) <= 32 ? 58 : 80);
+
+/** Letters on one line, as on the desktop: 48 on 80 mm paper and 32 on 58 mm. */
+const columnsOf = (settings: Settings) => (paperWidth(settings) === 58 ? 32 : Math.min(Number(settings.bill_width), 64));
 
 const page = (settings: Settings, body: string, style = '') => `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -53,8 +57,12 @@ hr { border: 0; border-top: 1px dashed #000; margin: 5px 0; }
 .till { font-family: monospace; font-size: ${paperWidth(settings) === 58 ? 10 : 11}px; line-height: 1.35; }
 .till hr { margin: 6px 0; } .till hr.d { height: 4px; border-bottom: 1px dashed #000; }
 .till .big { font-size: 1.35em; } .gap { margin: 10px 0; }
-.items td { padding: 2px 0 2px 1ch; } .items td:first-child { padding-left: 0; overflow-wrap: anywhere; }
-.items td:not(:first-child) { text-align: right; white-space: nowrap; }
+.bill { font-family: monospace; font-size: ${((paperWidth(settings) - 6) / columnsOf(settings) / 0.602).toFixed(2)}mm; line-height: 1.25; }
+.bill hr { border-top: 1px dashed #000; margin: 4px 0; } .bill hr.d { height: 3px; border-bottom: 1px dashed #000; }
+.bill .half td { width: 50%; white-space: normal; overflow-wrap: anywhere; } .bill .half td:first-child { padding-right: 1ch; }
+.items td { padding: 0 0 0 1ch; text-align: right; white-space: nowrap; } .items td:first-child { padding-left: 0; text-align: left; width: 99%; }
+.items .h td { background: #000; color: #fff; font-weight: bold; padding-top: 2px; padding-bottom: 2px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.items .n td { max-width: 0; overflow: hidden; padding-top: 2px; } .ta { font-size: 0.75em; }
 </style></head><body class="${style}">${body}</body></html>`;
 
 /** The shop's logo. Printers without grey print its dark parts black. */
@@ -82,73 +90,89 @@ function invoiceBarcode(invoice: string, settings: Settings): string {
 
 const row = (left: string, right: string, style = '') => `<tr class="${style}"><td>${left}</td><td>${right}</td></tr>`;
 
+/** One line for a name. A longer one is cut and ends with "-", as on the desktop. */
+const cutName = (name: string, room: number) => (/^[\x20-\x7e]*$/.test(name) && name.length > room ? `${name.slice(0, room - 1)}-` : name);
+
+/** The bill of the desktop's Negombo version. */
 export function billHtml(bill: Bill, settings: Settings, options: { copy?: boolean } = {}): string {
   const t = labelsFor(settings);
   const e = escapeHtml;
   const money = (value: number) => e(formatMoney(value, settings));
-  // Item prices leave out the currency, which would not fit on narrow paper
+  // Only the totals have the currency
   const plain = (value: number) => e(formatMoney(value, { ...settings, currency_symbol: '' }).trim());
   const center = (text: string, style = '') => (text ? `<div class="c ${style}">${e(text)}</div>` : '');
 
   const taxes = bill.taxes.flatMap((tax) => (tax.split_mode === 'cgst_sgst'
-    ? ['CGST', 'SGST'].map((name) => row(`${name} ${tax.rate / 2}%`, money(tax.amount / 2)))
-    : [row(e(`${tax.name} ${tax.rate}%`), money(tax.amount))]));
+    ? ['CGST', 'SGST'].map((name) => row(`${name} ${tax.rate / 2}%:`, money(tax.amount / 2)))
+    : [row(e(`${tax.name} ${tax.rate}%:`), money(tax.amount))]));
 
-  // Wide paper has room for four columns. The currency goes on every line too, unless the amounts are too long for that.
-  const wide = paperWidth(settings) === 80;
-  const longest = Math.max(0, ...bill.items.map((i) => formatMoney(i.unit_price, settings).length + formatMoney(i.quantity * i.unit_price, settings).length));
-  const price = longest <= 24 ? money : plain;
-  const quantity = (i: Bill['items'][number]) => e(`${formatQuantity(i.quantity)}${i.unit ? ` ${i.unit}` : ''}`);
-  const items = wide
-    ? `<table class="items"><tr><td>${t.item}</td><td>${t.qty}</td><td>${t.price}</td><td>${t.total}</td></tr><tr><td colspan="4" style="padding:0"><hr></td></tr>${
-      bill.items.map((i) => `<tr><td>${e(i.product_name)}</td><td>${quantity(i)}</td><td>${price(i.unit_price)}</td><td>${price(i.quantity * i.unit_price)}</td></tr>`).join('')}</table>`
-    : `<table>${row(`${t.item}<br>${t.qty} x ${t.price}`, `<br>${t.total}`)}</table><hr><table>${
-      bill.items.map((i) => row(`${e(i.product_name)}<br>${quantity(i)} x ${plain(i.unit_price)}`, `<br>${plain(i.quantity * i.unit_price)}`)).join('')}</table>`;
+  // Two lines for each item: its name, then the amounts
+  const columns = columnsOf(settings);
+  const extras = bill.extras.map((x) => ({ product_name: EXTRA_LABELS[x.label], quantity: 1, unit_price: x.amount, unit: '', subtotal: x.amount, is_parcel: false }));
+  const extraTotal = bill.extras.reduce((sum, x) => sum + x.amount, 0);
+  const lines = [...bill.items, ...extras].map((i) => ({ ...i, off: Math.max(i.quantity * i.unit_price - i.subtotal, 0) }));
+  const itemDiscounts = lines.reduce((sum, i) => sum + i.off, 0);
+  const hasDiscount = itemDiscounts > 0.0001;
+  const quantity = (i: BillItem) => `${formatQuantity(i.quantity)}${i.unit}`;
+  const widest = (texts: string[]) => Math.max(...texts.map((text) => text.length), 0);
+  const width = widest(['Price', ...lines.map((i) => plain(i.unit_price))]) + widest(['Qty', ...lines.map(quantity)])
+    + widest(['D/Pric', ...lines.map((i) => plain(i.off))]) + widest(['Total', ...lines.map((i) => formatMoney(i.subtotal, settings))]) + 4;
+  const inColumn = hasDiscount && width <= columns; // otherwise it gets a line of its own
+  const cells = (values: string[]) => values.map((value) => `<td>${value}</td>`).join('');
+  const span = inColumn ? 5 : 4;
+  const items = `<table class="items"><tr class="h">${cells([`#&nbsp; ${t.item}`, t.price, t.qty, ...(inColumn ? [t.itemDiscount] : []), t.total])}</tr>${
+    lines.map((i, n) => {
+      const number = `${n + 1}. `;
+      const mark = i.is_parcel ? ' +(TA)' : '';
+      return `<tr class="n"><td colspan="${span}">${number}${e(cutName(i.product_name, columns - number.length - mark.length))}${mark && `<span class="ta">${mark}</span>`}</td></tr>`
+        + `<tr>${cells(['', plain(i.unit_price), e(quantity(i)), ...(inColumn ? [plain(i.off)] : []), money(i.subtotal)])}</tr>${
+          hasDiscount && !inColumn && i.off > 0 ? `<tr><td colspan="${span}">(${t.itemDiscount}: ${plain(i.off)})</td></tr>` : ''}`;
+    }).join('')}</table>`;
 
   let payment = '';
   if (bill.payment_method) {
     const isCredit = bill.payment_method === 'credit';
-    const balance = Math.abs(bill.balance);
-    payment = `<div class="gap">${isCredit ? center(t.creditsale, 'b') : ''}<div>${t.paymethod}: ${t[bill.payment_method]}</div><table>${
+    payment = `<div>${t.paymethod}: ${t[bill.payment_method]}</div><div class="gap">${isCredit ? center(`*** ${t.creditsale} ***`, 'b') : ''}<table>${
       isCredit && !(bill.paid > 0) ? '' : row(`${t.paid}:`, money(bill.paid))}${
-      isCredit ? row(`${t.due}:`, money(balance), 'b') : balance > 0.004 ? row(`${t.balance}:`, money(balance)) : ''}</table></div>`;
+      row(`${isCredit ? t.due : t.balance}:`, money(Math.abs(bill.balance)))}</table></div>`;
   }
   const phones = [settings.bill_phone, settings.bill_phone2].filter(Boolean).join(' / ');
-  const customer = [bill.customer_name, bill.customer_phone].filter(Boolean).join(' ') || (bill.invoice_number ? t.walkIn : '');
+  const banner = (title: string, note: string) => `<div class="gap">${center(`*** ${title} ***`)}${center(`*** ${note} ***`)}</div>`;
+  const order = [bill.order_number === null ? '' : `${t.order}: ${formatOrderNumber(bill.order_number)}`, bill.table_number === null ? '' : `${t.table.toUpperCase()}: ${bill.table_number}`];
+  const customer = [bill.customer_name && e(`${t.customer}: ${bill.customer_name}`), bill.customer_phone && e(`${t.customerPhone}: ${bill.customer_phone}`)];
+  // What is left of the discount after the items' own ones was given on the whole bill
+  const billDiscount = bill.discount - itemDiscounts;
 
   return page(settings, [
     logoHtml(settings),
-    settings.bill_logo_image ? '<hr class="d">' : '',
-    center(settings.bill_name, 'b big'),
+    // With a logo the name is as small as the address
+    center(settings.bill_name, settings.bill_logo_image ? '' : 'b big'),
     center(settings.bill_address),
     center(phones && `${t.phone}: ${phones}`),
     center(settings.bill_email),
     center(settings.bill_tax_reg_number && `${t.taxNo}: ${settings.bill_tax_reg_number}`),
-    '<hr class="d"><div class="gap">',
-    options.copy ? center(`*** ${t.copy} ***`, 'b') : '',
-    bill.invoice_number ? '' : center(`*** ${t.provisional} ***`, 'b'),
-    bill.table_number ? center(`${t.table} ${bill.table_number}`, 'b big') : '',
-    center(bill.invoice_number ? `${t.invoice}: ${bill.invoice_number}` : ''),
-    center(`${t.date}: ${bill.date}`),
-    center(customer && `${t.customer}: ${customer}`),
-    center(`${t.cashier}: ${bill.cashier}`),
-    '</div><hr>',
+    '<hr class="d">',
+    bill.invoice_number ? '' : banner(t.provisional, t.provisionalNote),
+    options.copy ? banner(t.copy, t.copyNote) : '',
+    `<table class="half">${row(e(`${t.cashier}: ${bill.cashier}`), `${bill.invoice_number ? `${t.invoiceShort}: ${e(bill.invoice_number)}<br>` : ''}${t.date}: ${e(bill.date.slice(0, 16))}`)}</table>`,
+    center(order.filter(Boolean).join('   ')),
+    customer[0] && customer[1] ? `<table class="half">${row(customer[0], customer[1])}</table>` : `<div>${customer[0] || customer[1]}</div>`,
+    '<hr>',
     items,
     '<hr><table>',
-    row(`${t.subtotal}:`, money(bill.subtotal)),
-    bill.discount > 0 ? row(`${t.discount}:`, `- ${money(bill.discount)}`) : '',
-    ...taxes,
+    hasDiscount ? row(`${t.itemDiscounts}:`, money(itemDiscounts)) : '',
+    row(`${t.subtotal}:`, money(bill.subtotal - itemDiscounts + extraTotal)),
+    billDiscount > 0.0001 ? row(`${t.discount}:`, money(billDiscount)) : '',
     ...bill.charges.map((c) => row(`${t[c.label]}:`, money(c.amount))),
+    ...taxes,
     '</table><hr class="d"><table>',
-    row(`${t.grand}:`, money(bill.total), 'b big'),
+    row(`${t.grand}:`, money(bill.total), 'b'),
     '</table><hr class="d">',
     payment,
-    '<div class="gap">',
-    center(settings.bill_note),
-    '</div>',
-    center('Powered By MariaPos - mariapos.com'),
-    bill.invoice_number ? `<hr class="d">${invoiceBarcode(bill.invoice_number, settings)}` : '',
-  ].join(''), 'till');
+    settings.bill_note ? `<div class="gap">${center(settings.bill_note)}</div>` : '',
+    '<hr class="d">',
+    bill.invoice_number ? invoiceBarcode(bill.invoice_number, settings) : '',
+  ].join(''), 'bill');
 }
 
 /** Shows whether the paper size is right and every language can be read. */
@@ -215,6 +239,8 @@ export const shiftRows = (s: ShiftSummary): { label: string; amount: number; str
   { label: 'Cash at the start', amount: s.start_amount },
   { label: 'Cash in', amount: s.cash_in },
   { label: 'Cash out', amount: -s.cash_out },
+  ...(s.extras ? [{ label: 'Table Bill and Counter Bill, not in sales', amount: s.extras }] : []),
+  ...(s.extras_cash ? [{ label: 'Part of it in cash', amount: s.extras_cash }] : []),
   { label: 'Cash refunds', amount: -s.cash_refunds },
   { label: 'Cash that should be in the drawer', amount: s.expected_cash, strong: true },
   ...(s.counted === null ? [] : [

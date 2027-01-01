@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import type { Database } from '@/db/database';
 import { logAction } from './audit';
 import { getCredit, getCustomer } from './customers';
@@ -34,4 +35,23 @@ export async function sendCreditReminder(db: Database, actor: Actor, customerId:
   if (typeof answer.sms_credits_remaining === 'number') await saveSmsCredits(db, answer.sms_credits_remaining, status !== 'disabled');
   if (status !== 'sent') throw new Error(PROBLEMS[status] ?? PROBLEMS.failed);
   await logAction(db, actor, 'SMS_REMINDER', { type: 'customer', id: customerId, details: `${customer.name}: ${credit.owed}` });
+}
+
+/** What a customer gets after paying on credit. */
+export const paymentText = (name: string, paid: number, owed: number, settings: Settings) =>
+  [`Dear ${name}, ${settings.bill_name} received your payment of ${formatMoney(paid, settings)}.`, owed > 0 ? `Still to pay: ${formatMoney(owed, settings)}.` : 'Nothing is left to pay.', 'Thank you.']
+    .join(' ').slice(0, 1000);
+
+/** Texts a customer about a credit payment that was just saved. Returns false when the shop or the customer has no SMS. */
+export async function sendPaymentSms(db: Database, customerId: number, paid: number, settings: Settings): Promise<boolean> {
+  if (settings.sms_enabled !== '1' || settings.sms_credit_payment_enabled !== '1') return false;
+  const [customer, credit] = await Promise.all([getCustomer(db, customerId), getCredit(db, customerId)]);
+  if (!customer?.phone) return false;
+  const answer = await callCloud(db, 'sms/send', { body: {
+    phone: customer.phone, message: paymentText(customer.name, paid, credit.owed, settings), type: 'credit', ref: `payment:${randomUUID()}`,
+  } });
+  const status = String(answer.status);
+  if (typeof answer.sms_credits_remaining === 'number') await saveSmsCredits(db, answer.sms_credits_remaining, status !== 'disabled');
+  if (status !== 'sent') throw new Error(PROBLEMS[status] ?? PROBLEMS.failed);
+  return true;
 }

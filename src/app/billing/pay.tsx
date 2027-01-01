@@ -5,10 +5,11 @@ import { getCustomerId, searchCustomers } from '@/services/customers';
 import { findPromo, getPoints, pointsValue } from '@/services/loyalty';
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
-import { checkout, getBill, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
+import { addToBill, checkout, getBill, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { syncSoon } from '@/stores/sync';
+import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { dayFromToday } from '@/ui/dates';
 import { finishSale } from '@/ui/print';
@@ -47,8 +48,9 @@ export default function PayScreen() {
   const usedPoints = balance > 0 ? Math.min(soFar(points), balance) : 0;
 
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
-  const charge = cart.waiveCharge ? null : chargeFor(settings, orderType);
-  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge, { promo, points: pointsValue(usedPoints, settings) });
+  const { bill } = cart;
+  const charge = cart.waiveCharge || bill ? null : chargeFor(settings, orderType);
+  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge, { promo, points: pointsValue(usedPoints, settings), extras: cart.extras });
   const paid = method === 'split_payment' ? SPLIT_METHODS.reduce((sum, m) => sum + soFar(split[m]), 0) : soFar(received);
   const difference = paid - totals.total;
 
@@ -66,6 +68,11 @@ export default function PayScreen() {
   const save = () => run(async () => {
     const saleId = await cart.alone(async () => {
       if (useCart.getState().lines !== cart.lines) throw new Error('A waiter just added to this order. Check the new total.');
+      if (bill) {
+        await addToBill(db, user, settings, { saleId: bill.id, lines: cart.lines, payment: payment(), approvedBy: cart.approvedBy });
+        cart.reset();
+        return bill.id;
+      }
       const id = await checkout(db, user, settings, {
         ...cart, orderType, promoCode: promo?.code, points: balance > 0 ? parseNumber(points, 'Points') : 0, payment: payment(),
       });
@@ -75,16 +82,23 @@ export default function PayScreen() {
     syncSoon();
     router.dismissTo('/billing');
     router.push(`/billing/bill/${saleId}`);
-    const bill = await getBill(db, saleId);
-    if (bill) void finishSale(bill, settings);
+    const saved = await getBill(db, saleId);
+    if (saved) void finishSale(saved, settings);
   });
 
   if (!cart.lines.length && !busy) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;
   return (
     <Screen>
+      {bill ? (
+        <Card title={`Adding to bill ${bill.invoice_number}`}>
+          <AmountRow label="Paid before" amount={bill.total} />
+          <AmountRow label="To pay now" amount={totals.total} strong />
+          <AmountRow label="New bill total" amount={bill.total + totals.total} />
+        </Card>
+      ) : null}
       <Card><Totals totals={totals} chargeLabel={charge ? CHARGE_LABELS[charge.kind] : ''} /></Card>
       <Card title="Payment">
-        <Choice label="Method" value={method} options={METHODS} onChange={setMethod} />
+        <Choice label="Method" value={method} options={bill ? METHODS.filter((m) => m.value !== 'credit' && m.value !== 'split_payment') : METHODS} onChange={setMethod} />
         {method === 'cash' ? (
           <Field label="Cash received" hint="Leave empty for the exact amount" value={received} onChangeText={setReceived} keyboardType="decimal-pad" />
         ) : null}
@@ -103,7 +117,7 @@ export default function PayScreen() {
           <Body>{difference >= 0 ? 'Change' : 'Still to pay'}: {formatMoney(Math.abs(difference), settings)}</Body>
         ) : null}
       </Card>
-      <Card title={method === 'credit' ? 'Customer (needed for credit)' : 'Customer (optional)'}>
+      {bill ? null : <Card title={method === 'credit' ? 'Customer (needed for credit)' : 'Customer (optional)'}>
         <Field label="Phone" value={customer.phone} onChangeText={(phone) => cart.set({ customer: { ...customer, phone } })} keyboardType="phone-pad" />
         <Field label="Name" required={method === 'credit'} value={customer.name} onChangeText={(name) => cart.set({ customer: { ...customer, name } })} />
         {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
@@ -119,8 +133,8 @@ export default function PayScreen() {
             hint={`Has ${balance} points, worth ${formatMoney(pointsValue(balance, settings), settings)}`}
           />
         ) : null}
-      </Card>
-      <Card title="Promo code (optional)">
+      </Card>}
+      {bill ? null : <Card title="Promo code (optional)">
         {promo ? (
           <>
             <Body>{promo.code}: {promo.type === 'pct' ? `${promo.value}%` : formatMoney(promo.value, settings)} off</Body>
@@ -136,9 +150,9 @@ export default function PayScreen() {
             />
           </>
         )}
-      </Card>
+      </Card>}
       <Message text={error} />
-      <Button title="Finish sale" onPress={save} busy={busy} />
+      <Button title={bill ? 'Save and finish' : 'Finish sale'} onPress={save} busy={busy} />
     </Screen>
   );
 }

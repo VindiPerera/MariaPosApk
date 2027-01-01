@@ -53,6 +53,9 @@ export interface ShiftSummary {
   cheque: number;
   credit: number;
   sales: number;
+  /** Table Bill and Counter Bill: taken from customers, but not in `sales`. `extras_cash` is the part in the drawer. */
+  extras: number;
+  extras_cash: number;
   /** Value of everything returned, however it was paid back. */
   returns: number;
   cash_refunds: number;
@@ -80,6 +83,8 @@ export async function getShiftSummary(db: Pick<SqlDriver, 'get'>, shiftId: numbe
        (SELECT COALESCE(SUM(amount), 0) FROM till_transactions WHERE shift_id = h.id AND deleted = 0 AND transaction_type = 'Cash Out') AS cash_out,
        (SELECT COUNT(*) FROM sales WHERE shift_id = h.id AND deleted = 0) AS bills,
        (SELECT COALESCE(SUM(total_amount), 0) FROM sales WHERE shift_id = h.id AND deleted = 0) AS sales,
+       (SELECT COALESCE(SUM(COALESCE(packing_charge_amount, 0) + COALESCE(others_charge_amount, 0)), 0) FROM sales WHERE shift_id = h.id AND deleted = 0) AS extras,
+       (SELECT COALESCE(SUM(COALESCE(extras_cash_amount, 0)), 0) FROM sales WHERE shift_id = h.id AND deleted = 0) AS extras_cash,
        ${['cash', 'card', 'bank_transfer', 'cheque', 'credit'].map((m) => `(SELECT COALESCE(SUM(amount), 0) FROM paid WHERE method = '${m}') AS ${m}`).join(', ')},
        (SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE shift_id = h.id AND deleted = 0 AND return_type = 'cash') AS returns,
        (SELECT COALESCE(SUM(COALESCE(cash_refund_amount, total_refund_amount)), 0) FROM sales_returns
@@ -88,7 +93,7 @@ export async function getShiftSummary(db: Pick<SqlDriver, 'get'>, shiftId: numbe
     [shiftId],
   );
   if (!row) throw new Error('This shift does not exist.');
-  const expected = money(row.start_amount + row.cash_in - row.cash_out + row.cash - row.cash_refunds);
+  const expected = money(row.start_amount + row.cash_in - row.cash_out + row.cash + row.extras_cash - row.cash_refunds);
   return {
     ...row, net_sales: money(row.sales - row.returns), expected_cash: expected,
     difference: row.counted === null ? null : money(row.counted - expected),
@@ -140,7 +145,7 @@ export const listTillEntries = (db: Database, shiftId: number) =>
 
 export interface ShiftRow { id: number; cashier: string; start_time: string; end_time: string | null; total_sales: number }
 
-/** Everyone's shifts for people who may see reports, otherwise only their own. */
+/** Everyone's shifts for people who may see reports, otherwise only their own. As on the desktop, a sales limit changes nothing here. */
 export const listShifts = (db: Database, actor: Actor, limit = 50) =>
   db.all<ShiftRow>(
     `SELECT s.id, COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier, s.start_time, s.end_time, COALESCE(s.total_sales, 0) AS total_sales

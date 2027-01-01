@@ -2,6 +2,7 @@ import type { Database } from '@/db/database';
 import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import { lineSubtotal, newLineKey, type CartLine } from './cart';
+import { CUSTOM_BARCODE } from './customItems';
 import type { Actor } from './permissions';
 import type { DiscountType } from './products';
 import { requireShift } from './shifts';
@@ -34,17 +35,18 @@ const findOrder = (db: Pick<SqlDriver, 'get'>, tableId: number) =>
 export async function loadTableLines(db: Pick<SqlDriver, 'get' | 'all'>, tableId: number): Promise<CartLine[]> {
   const order = await findOrder(db, tableId);
   if (!order) return [];
-  const rows = await db.all<Omit<CartLine, 'key' | 'unit' | 'is_parcel'> & { is_unit: number; unit_label: string; is_parcel: number }>(
+  const rows = await db.all<Omit<CartLine, 'key' | 'unit' | 'is_parcel' | 'custom'> & { custom: number; is_unit: number; unit_label: string; is_parcel: number }>(
     `SELECT i.product_id, i.product_name, i.quantity, i.unit_price, i.discount_type, i.discount_value, i.discount_amount,
-       i.is_unit, i.unit_label, i.kot_sent_qty, i.is_parcel, t.id AS tax_class_id, COALESCE(t.rate, 0) AS tax_rate
+       i.is_unit, i.unit_label, i.kot_sent_qty, i.is_parcel, COALESCE(p.barcode, '') = ?2 AS custom, t.id AS tax_class_id, COALESCE(t.rate, 0) AS tax_rate
      FROM table_order_items i JOIN products p ON p.id = i.product_id
-     LEFT JOIN tax_classes t ON t.deleted = 0
+     LEFT JOIN tax_classes t ON t.deleted = 0 AND COALESCE(p.barcode, '') != ?2
        AND t.id = COALESCE(p.tax_class_id, (SELECT id FROM tax_classes WHERE is_default = 1 AND deleted = 0 LIMIT 1))
-     WHERE i.table_order_id = ? ORDER BY i.id`,
-    [order.id],
+     WHERE i.table_order_id = ?1 ORDER BY i.id`,
+    [order.id, CUSTOM_BARCODE],
   );
-  return rows.map(({ is_unit, unit_label, is_parcel, discount_type, ...row }) => ({
+  return rows.map(({ is_unit, unit_label, is_parcel, custom, discount_type, ...row }) => ({
     ...row, key: newLineKey(), discount_type: discount_type as DiscountType, unit: is_unit ? unit_label : null, is_parcel: !!is_parcel,
+    ...(custom ? { custom: true } : {}),
   }));
 }
 

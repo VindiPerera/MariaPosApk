@@ -6,8 +6,9 @@ import { listDebtors } from './customers';
 import { POSTED } from './expenses';
 import { formatMoney } from './money';
 import { formatQuantity } from './numbers';
-import { can, type Actor } from './permissions';
+import { can, canOpen, type Actor } from './permissions';
 import { PAYMENT_LABELS, type PaymentMethod } from './sales';
+import { PARTIAL_NOTE, visible, type Visible } from './salesLimit';
 import type { Settings } from './settings';
 import { getShiftSummary } from './shifts';
 import { toMoney } from './settlement';
@@ -44,12 +45,16 @@ export const REPORTS = {
 export type ReportKey = keyof typeof REPORTS;
 export const isReportKey = (key: string): key is ReportKey => Object.hasOwn(REPORTS, key);
 
-export const canSeeReport = (actor: Actor, key: ReportKey) => can(actor, 'can_view_reports') && (key !== 'bank' || can(actor, 'can_manage_bank'));
+export const canSeeReport = (actor: Actor, key: ReportKey) => can(actor, 'can_view_reports') && (key !== 'bank' || canOpen(actor, 'can_manage_bank'));
 
 export async function getReport(db: Database, actor: Actor, key: ReportKey, period: Period): Promise<Table[]> {
   if (!canSeeReport(actor, key)) throw new Error('You are not allowed to see this report.');
-  return BUILDERS[key](db, period);
+  const tables = await BUILDERS[key](db, period, visible(actor.salesLimit));
+  return actor.salesLimit && !WHOLE.includes(key) ? tables.map((t, i) => (i ? t : { ...t, note: [PARTIAL_NOTE, t.note].filter(Boolean).join(' ') })) : tables;
 }
+
+/** Reports that a sales limit does not change. */
+const WHOLE: ReportKey[] = ['shifts', 'owed', 'expenses', 'stock', 'reorder', 'losses'];
 
 const during = (column: string) => `${column} >= ?1 AND ${column} < date(?2, '+1 day')`;
 /** Cost when it was sold. Old lines without one use the product's cost now. */
@@ -57,27 +62,28 @@ const SOLD_COST = 'i.quantity * COALESCE(NULLIF(i.unit_cost, 0), p.cost, 0)';
 const RETURNED_COST = 'i.quantity * COALESCE(i.unit_cost, p.cost, 0)';
 const method = (key: string) => PAYMENT_LABELS[key as PaymentMethod] ?? key;
 
-const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Table[]>> = {
-  async sales(db, { from, to }) {
+const BUILDERS: Record<ReportKey, (db: Database, period: Period, v: Visible) => Promise<Table[]>> = {
+  async sales(db, { from, to }, v) {
     const p = [from, to];
     const [totals, returns, payments, days, cashiers] = await Promise.all([
-      db.get<{ bills: number; total: number; tax: number; discount: number; charges: number }>(
+      db.get<{ bills: number; total: number; tax: number; discount: number; charges: number; extras: number }>(
         `SELECT COUNT(*) AS bills, COALESCE(SUM(total_amount), 0) AS total, COALESCE(SUM(tax_amount), 0) AS tax, COALESCE(SUM(discount_amount), 0) AS discount,
-           COALESCE(SUM(COALESCE(service_charge_amount, 0) + COALESCE(delivery_charge_amount, 0) + COALESCE(takeaway_charge_amount, 0)), 0) AS charges
-         FROM sales WHERE deleted = 0 AND ${during('sale_date')}`, p),
+           COALESCE(SUM(COALESCE(service_charge_amount, 0) + COALESCE(delivery_charge_amount, 0) + COALESCE(takeaway_charge_amount, 0)), 0) AS charges,
+           COALESCE(SUM(COALESCE(packing_charge_amount, 0) + COALESCE(others_charge_amount, 0)), 0) AS extras
+         FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')}`, p),
       db.get<{ count: number; total: number }>(
-        `SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_amount), 0) AS total FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')}`, p),
+        `SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_amount), 0) AS total FROM ${v.returns} WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')}`, p),
       db.all<{ method: string; bills: number; total: number }>(
-        `SELECT p.payment_method AS method, COUNT(DISTINCT s.id) AS bills, SUM(p.amount) AS total FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+        `SELECT p.payment_method AS method, COUNT(DISTINCT s.id) AS bills, SUM(p.amount) AS total FROM sale_payments p JOIN ${v.sales} s ON s.id = p.sale_id
          WHERE s.deleted = 0 AND ${during('s.sale_date')} GROUP BY p.payment_method ORDER BY total DESC`, p),
       db.all<{ day: string; bills: number; total: number; returned: number }>(
         `SELECT day, SUM(bills) AS bills, SUM(total) AS total, SUM(returned) AS returned FROM (
-           SELECT date(sale_date) AS day, 1 AS bills, total_amount AS total, 0 AS returned FROM sales WHERE deleted = 0 AND ${during('sale_date')}
-           UNION ALL SELECT date(return_date), 0, 0, total_refund_amount FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')})
+           SELECT date(sale_date) AS day, 1 AS bills, total_amount AS total, 0 AS returned FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')}
+           UNION ALL SELECT date(return_date), 0, 0, total_refund_amount FROM ${v.returns} WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')})
          GROUP BY day ORDER BY day DESC`, p),
       db.all<{ name: string; bills: number; total: number }>(
         `SELECT COALESCE(NULLIF(u.full_name, ''), u.username, '') AS name, COUNT(*) AS bills, SUM(s.total_amount) AS total
-         FROM sales s LEFT JOIN users u ON u.id = s.user_id WHERE s.deleted = 0 AND ${during('s.sale_date')} GROUP BY s.user_id ORDER BY total DESC`, p),
+         FROM ${v.sales} s LEFT JOIN users u ON u.id = s.user_id WHERE s.deleted = 0 AND ${during('s.sale_date')} GROUP BY s.user_id ORDER BY total DESC`, p),
     ]);
     const t = totals!;
     const r = returns!;
@@ -85,6 +91,7 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
       { title: 'Summary', columns: [text(''), money('Amount')], rows: [
         [`Sales (${t.bills} bills)`, t.total], [`Returns (${r.count})`, -r.total],
         ...(t.charges ? [['Service, delivery and takeaway charges, included', t.charges]] : []),
+        ...(t.extras ? [['Table Bill and Counter Bill, not in sales', t.extras]] : []),
         ['Tax included', t.tax], ['Discounts given', t.discount], ['Average bill', t.bills ? t.total / t.bills : 0],
       ], total: ['Net sales', toMoney(t.total - r.total)] },
       { title: 'How bills were paid', chart: 2, columns: [text('Method'), number('Bills'), money('Amount')], rows: payments.map((x) => [method(x.method), x.bills, x.total]) },
@@ -94,22 +101,22 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     ];
   },
 
-  async today(db) {
+  async today(db, _, v) {
     const { day, week } = (await db.get<{ day: string; week: string }>("SELECT date('now', 'localtime') AS day, date('now', 'localtime', '-6 days') AS week"))!;
     const [sums, stock, days, best] = await Promise.all([
       db.get<{ bills: number; sales: number; returns: number; expenses: number }>(
-        `SELECT (SELECT COUNT(*) FROM sales WHERE deleted = 0 AND ${during('sale_date')}) AS bills,
-           (SELECT COALESCE(SUM(total_amount), 0) FROM sales WHERE deleted = 0 AND ${during('sale_date')}) AS sales,
-           (SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')}) AS returns,
+        `SELECT (SELECT COUNT(*) FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')}) AS bills,
+           (SELECT COALESCE(SUM(total_amount), 0) FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')}) AS sales,
+           (SELECT COALESCE(SUM(total_refund_amount), 0) FROM ${v.returns} WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')}) AS returns,
            (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE ${POSTED} AND ${during('e.expense_date')}) AS expenses`, [day, day]),
       db.get<{ products: number; low: number; users: number }>(
         `SELECT (SELECT COUNT(*) FROM products WHERE is_active = 1 AND deleted = 0 AND parent_id IS NULL) AS products,
            (SELECT COUNT(*) FROM products WHERE stock_quantity <= min_stock_level AND is_active = 1 AND deleted = 0 AND is_unlimited = 0 AND COALESCE(has_variants, 0) = 0) AS low,
            (SELECT COUNT(*) FROM users WHERE is_active = 1 AND deleted = 0) AS users`),
       db.all<{ day: string; bills: number; total: number }>(
-        `SELECT date(sale_date) AS day, COUNT(*) AS bills, SUM(total_amount) AS total FROM sales WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1 ORDER BY 1 DESC`, [week, day]),
+        `SELECT date(sale_date) AS day, COUNT(*) AS bills, SUM(total_amount) AS total FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1 ORDER BY 1 DESC`, [week, day]),
       db.all<{ name: string; quantity: number; sales: number }>(
-        `SELECT p.name, SUM(i.quantity) AS quantity, SUM(i.subtotal) AS sales FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
+        `SELECT p.name, SUM(i.quantity) AS quantity, SUM(i.subtotal) AS sales FROM sale_items i JOIN ${v.sales} s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
          WHERE s.deleted = 0 AND i.deleted = 0 AND ${during('s.sale_date')} GROUP BY p.id ORDER BY sales DESC LIMIT 10`, [day, day]),
     ]);
     const s = sums!;
@@ -122,12 +129,12 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     ];
   },
 
-  async cashiers(db, { from, to }) {
+  async cashiers(db, { from, to }, v) {
     const rows = await db.all<{ name: string; bills: number; sales: number; discount: number; returns: number; cash: number; card: number; transfer: number; cheque: number; credit: number }>(
-      `WITH paid AS (SELECT s.user_id, p.payment_method AS method, SUM(p.amount) AS amount FROM sale_payments p JOIN sales s ON s.id = p.sale_id
+      `WITH paid AS (SELECT s.user_id, p.payment_method AS method, SUM(p.amount) AS amount FROM sale_payments p JOIN ${v.sales} s ON s.id = p.sale_id
            WHERE s.deleted = 0 AND ${during('s.sale_date')} GROUP BY 1, 2),
-         sold AS (SELECT user_id, COUNT(*) AS bills, SUM(total_amount) AS sales, SUM(COALESCE(discount_amount, 0)) AS discount FROM sales WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1),
-         back AS (SELECT user_id, SUM(total_refund_amount) AS returns FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')} GROUP BY 1)
+         sold AS (SELECT user_id, COUNT(*) AS bills, SUM(total_amount) AS sales, SUM(COALESCE(discount_amount, 0)) AS discount FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')} GROUP BY 1),
+         back AS (SELECT user_id, SUM(total_refund_amount) AS returns FROM ${v.returns} WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')} GROUP BY 1)
        SELECT COALESCE(NULLIF(u.full_name, ''), u.username) AS name, COALESCE(sold.bills, 0) AS bills, COALESCE(sold.sales, 0) AS sales, COALESCE(sold.discount, 0) AS discount,
          COALESCE(back.returns, 0) AS returns, ${[['cash', 'cash'], ['card', 'card'], ['bank_transfer', 'transfer'], ['cheque', 'cheque'], ['credit', 'credit']].map(([m, name]) =>
            `COALESCE((SELECT amount FROM paid WHERE user_id = u.id AND method = '${m}'), 0) AS ${name}`).join(', ')}
@@ -177,8 +184,8 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     ];
   },
 
-  async profit(db, period) {
-    const f = await getProfit(db, period);
+  async profit(db, period, v) {
+    const f = await getProfit(db, period, v);
     return [
       { title: 'Profit and loss', note: 'Tax is left out, because it is not your money.', columns: [text(''), money('Amount')], rows: [
         ['Sales without tax', f.sales], ['Returns without tax', -f.returns], ['Cost of goods sold', -f.cost], ['Gross profit', f.gross],
@@ -188,13 +195,13 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     ];
   },
 
-  async products(db, { from, to }) {
+  async products(db, { from, to }, v) {
     const rows = await db.all<{ name: string; category: string; quantity: number; sales: number; cost: number }>(
       `WITH moved AS (
-         SELECT i.product_id, i.quantity, i.subtotal, ${SOLD_COST} AS cost FROM sale_items i JOIN sales s ON s.id = i.sale_id
+         SELECT i.product_id, i.quantity, i.subtotal, ${SOLD_COST} AS cost FROM sale_items i JOIN ${v.sales} s ON s.id = i.sale_id
            LEFT JOIN products p ON p.id = i.product_id WHERE s.deleted = 0 AND i.deleted = 0 AND ${during('s.sale_date')}
          UNION ALL
-         SELECT i.product_id, -i.quantity, -i.subtotal, -${RETURNED_COST} FROM sales_return_items i JOIN sales_returns r ON r.id = i.return_id
+         SELECT i.product_id, -i.quantity, -i.subtotal, -${RETURNED_COST} FROM sales_return_items i JOIN ${v.returns} r ON r.id = i.return_id
            LEFT JOIN products p ON p.id = i.product_id WHERE r.deleted = 0 AND i.deleted = 0 AND ${during('r.return_date')})
        SELECT p.name, COALESCE(c.name, 'No category') AS category, SUM(m.quantity) AS quantity, SUM(m.subtotal) AS sales, SUM(m.cost) AS cost
        FROM moved m JOIN products p ON p.id = m.product_id LEFT JOIN products main ON main.id = p.parent_id
@@ -216,11 +223,11 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
     ];
   },
 
-  async customers(db, { from, to }) {
+  async customers(db, { from, to }, v) {
     const rows = await db.all<{ name: string; phone: string; bills: number; total: number; returned: number; owed: number }>(
       `WITH moved AS (
-         SELECT customer_id, 1 AS bills, total_amount AS total, 0 AS returned FROM sales WHERE deleted = 0 AND customer_id IS NOT NULL AND ${during('sale_date')}
-         UNION ALL SELECT s.customer_id, 0, 0, r.total_refund_amount FROM sales_returns r JOIN sales s ON s.id = r.original_sale_id
+         SELECT customer_id, 1 AS bills, total_amount AS total, 0 AS returned FROM ${v.sales} WHERE deleted = 0 AND customer_id IS NOT NULL AND ${during('sale_date')}
+         UNION ALL SELECT s.customer_id, 0, 0, r.total_refund_amount FROM ${v.returns} r JOIN ${v.sales} s ON s.id = r.original_sale_id
            WHERE r.deleted = 0 AND s.customer_id IS NOT NULL AND ${during('r.return_date')})
        SELECT c.name, COALESCE(c.phone, '') AS phone, SUM(m.bills) AS bills, SUM(m.total) AS total, SUM(m.returned) AS returned,
          (SELECT COALESCE(SUM(remaining_amount), 0) FROM credit_bills WHERE customer_id = c.id AND deleted = 0) AS owed
@@ -230,12 +237,12 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
       rows: rows.map((r) => [r.name, r.phone, r.bills, toMoney(r.total - r.returned), r.owed]), empty: 'No bills with a customer name.' }];
   },
 
-  async tax(db, { from, to }) {
+  async tax(db, { from, to }, v) {
     const rows = await db.all<{ name: string; rate: number; taxable: number; tax: number }>(
       `WITH moved AS (
-         SELECT i.tax_class_id AS id, COALESCE(i.tax_rate, 0) AS rate, i.subtotal, COALESCE(i.tax_amount, 0) AS tax FROM sale_items i JOIN sales s ON s.id = i.sale_id
+         SELECT i.tax_class_id AS id, COALESCE(i.tax_rate, 0) AS rate, i.subtotal, COALESCE(i.tax_amount, 0) AS tax FROM sale_items i JOIN ${v.sales} s ON s.id = i.sale_id
            WHERE s.deleted = 0 AND i.deleted = 0 AND ${during('s.sale_date')}
-         UNION ALL SELECT i.tax_class_id, COALESCE(i.tax_rate, 0), -i.subtotal, -COALESCE(i.tax_amount, 0) FROM sales_return_items i JOIN sales_returns r ON r.id = i.return_id
+         UNION ALL SELECT i.tax_class_id, COALESCE(i.tax_rate, 0), -i.subtotal, -COALESCE(i.tax_amount, 0) FROM sales_return_items i JOIN ${v.returns} r ON r.id = i.return_id
            WHERE r.deleted = 0 AND i.deleted = 0 AND ${during('r.return_date')})
        SELECT COALESCE(t.name, 'No tax') AS name, m.rate, SUM(m.subtotal) AS taxable, SUM(m.tax) AS tax
        FROM moved m LEFT JOIN tax_classes t ON t.id = m.id GROUP BY COALESCE(t.name, 'No tax'), m.rate ORDER BY tax DESC`, [from, to],
@@ -301,7 +308,7 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
       columns: [text('Product'), text('Why'), number('Quantity'), money('Cost')], rows: items, total: ['Total', null, null, sum(items, 3)], empty: 'No stock was lost.' }];
   },
 
-  async bank(db, { from, to }) {
+  async bank(db, { from, to }, v) {
     await refreshCheques(db);
     const p: SqlValue[] = [from, to];
     const inside = during('e.entry_date');
@@ -310,13 +317,13 @@ const BUILDERS: Record<ReportKey, (db: Database, period: Period) => Promise<Tabl
         `SELECT a.name, COALESCE(a.opening_balance, 0) + COALESCE(SUM(CASE WHEN e.entry_date < ?1 THEN CASE WHEN e.direction = 'credit' THEN e.amount ELSE -e.amount END END), 0) AS opening,
            COALESCE(SUM(CASE WHEN ${inside} AND e.direction = 'credit' THEN e.amount END), 0) AS money_in,
            COALESCE(SUM(CASE WHEN ${inside} AND e.direction = 'debit' THEN e.amount END), 0) AS money_out
-         FROM bank_accounts a LEFT JOIN bank_entries e ON e.account_id = a.id AND e.deleted = 0 WHERE a.deleted = 0
+         FROM bank_accounts a LEFT JOIN ${v.entries} e ON e.account_id = a.id AND e.deleted = 0 WHERE a.deleted = 0
          GROUP BY a.id ORDER BY a.is_system DESC, a.name COLLATE NOCASE`, p),
       db.all<{ type: string; count: number; amount: number }>(
-        `SELECT entry_type AS type, COUNT(*) AS count, SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END) AS amount FROM bank_entries e
+        `SELECT entry_type AS type, COUNT(*) AS count, SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END) AS amount FROM ${v.entries} e
          WHERE deleted = 0 AND ${inside} GROUP BY entry_type ORDER BY entry_type`, p),
       db.all<{ direction: string; status: ChequeStatus; count: number; amount: number }>(
-        `SELECT direction, status, COUNT(*) AS count, SUM(amount) AS amount FROM bank_cheques WHERE deleted = 0 AND cheque_date BETWEEN ?1 AND ?2
+        `SELECT direction, status, COUNT(*) AS count, SUM(amount) AS amount FROM ${v.cheques} WHERE deleted = 0 AND cheque_date BETWEEN ?1 AND ?2
          GROUP BY direction, status ORDER BY direction DESC, status`, p),
     ]);
     const items = accounts.map((a) => [a.name, toMoney(a.opening), toMoney(a.money_in), -toMoney(a.money_out), toMoney(a.opening + a.money_in - a.money_out)]);
@@ -339,20 +346,20 @@ const expensesByCategory = async (db: Database, { from, to }: Period): Promise<C
 export interface Profit { sales: number; returns: number; cost: number; gross: number; expenses: number; interest: number; charges: number; net: number }
 
 /** As on the desktop, except that a loss is shown as a loss instead of 0. */
-export async function getProfit(db: Database, { from, to }: Period): Promise<Profit> {
+export async function getProfit(db: Database, { from, to }: Period, v: Visible = visible(null)): Promise<Profit> {
   const row = await db.get<Omit<Profit, 'gross' | 'net'>>(
     `SELECT
-       (SELECT COALESCE(SUM(total_amount - COALESCE(tax_amount, 0)), 0) FROM sales WHERE deleted = 0 AND ${during('sale_date')}) AS sales,
-       (SELECT COALESCE(SUM(total_refund_amount), 0) FROM sales_returns WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')})
-         - (SELECT COALESCE(SUM(i.tax_amount), 0) FROM sales_return_items i JOIN sales_returns r ON r.id = i.return_id
+       (SELECT COALESCE(SUM(total_amount - COALESCE(tax_amount, 0)), 0) FROM ${v.sales} WHERE deleted = 0 AND ${during('sale_date')}) AS sales,
+       (SELECT COALESCE(SUM(total_refund_amount), 0) FROM ${v.returns} WHERE deleted = 0 AND return_type = 'cash' AND ${during('return_date')})
+         - (SELECT COALESCE(SUM(i.tax_amount), 0) FROM sales_return_items i JOIN ${v.returns} r ON r.id = i.return_id
              WHERE r.deleted = 0 AND i.deleted = 0 AND r.return_type = 'cash' AND ${during('r.return_date')}) AS returns,
-       (SELECT COALESCE(SUM(${SOLD_COST}), 0) FROM sale_items i JOIN sales s ON s.id = i.sale_id LEFT JOIN products p ON p.id = i.product_id
+       (SELECT COALESCE(SUM(${SOLD_COST}), 0) FROM sale_items i JOIN ${v.sales} s ON s.id = i.sale_id LEFT JOIN products p ON p.id = i.product_id
           WHERE s.deleted = 0 AND i.deleted = 0 AND ${during('s.sale_date')})
-         - (SELECT COALESCE(SUM(${RETURNED_COST}), 0) FROM sales_return_items i JOIN sales_returns r ON r.id = i.return_id LEFT JOIN products p ON p.id = i.product_id
+         - (SELECT COALESCE(SUM(${RETURNED_COST}), 0) FROM sales_return_items i JOIN ${v.returns} r ON r.id = i.return_id LEFT JOIN products p ON p.id = i.product_id
              WHERE r.deleted = 0 AND i.deleted = 0 AND ${during('r.return_date')}) AS cost,
        (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE ${POSTED} AND ${during('e.expense_date')}) AS expenses,
-       (SELECT COALESCE(SUM(amount), 0) FROM bank_entries WHERE deleted = 0 AND entry_type = 'interest' AND ${during('entry_date')}) AS interest,
-       (SELECT COALESCE(SUM(amount), 0) FROM bank_entries WHERE deleted = 0 AND entry_type = 'bank_charge' AND ${during('entry_date')}) AS charges`, [from, to],
+       (SELECT COALESCE(SUM(amount), 0) FROM ${v.entries} WHERE deleted = 0 AND entry_type = 'interest' AND ${during('entry_date')}) AS interest,
+       (SELECT COALESCE(SUM(amount), 0) FROM ${v.entries} WHERE deleted = 0 AND entry_type = 'bank_charge' AND ${during('entry_date')}) AS charges`, [from, to],
   );
   const r = Object.fromEntries(Object.entries(row!).map(([key, value]) => [key, toMoney(value as number)])) as unknown as Omit<Profit, 'gross' | 'net'>;
   const gross = toMoney(r.sales - r.returns - r.cost);
@@ -374,5 +381,5 @@ export function reportCsv(title: string, tables: Table[]): string {
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const line = (cells: Cell[]) => cells.map(cell).join(',');
-  return `\uFEFF${[line([title]), ...tables.flatMap((t) => ['', line([t.title]), line(t.columns.map((c) => c.label)), ...t.rows.map(line), ...(t.total ? [line(t.total)] : [])])].join('\r\n')}\r\n`;
+  return `\uFEFF${[line([title]), ...tables.flatMap((t) => ['', line([t.title]), ...(t.note?.startsWith(PARTIAL_NOTE) ? [line([PARTIAL_NOTE])] : []), line(t.columns.map((c) => c.label)), ...t.rows.map(line), ...(t.total ? [line(t.total)] : [])])].join('\r\n')}\r\n`;
 }

@@ -18,7 +18,7 @@ import {
 } from '@/services/suppliers';
 import { localNow } from '@/services/time';
 import { setUpShop } from '@/services/users';
-import { createTestDb } from './testDb';
+import { createTestDb, UNDO_008 } from './testDb';
 
 const admin: Actor = { id: 1, username: 'owner', role: 'admin', permissions: defaultPermissions('admin') };
 const nobody: Actor = {
@@ -175,7 +175,10 @@ test('a delivery adds stock with its own cost, price, lot and expiry, and the re
   await saveProduct(db, admin, { ...(await getProduct(db, rice))!, name: 'Red rice' }, rice);
   expect(await db.get('SELECT COUNT(DISTINCT unit_cost) AS n FROM stock_batches WHERE product_id = ?', [rice])).toEqual({ n: 2 });
   await saveProduct(db, admin, { ...(await getProduct(db, rice))!, price: 250 }, rice);
-  expect(await db.get('SELECT MIN(unit_price) AS low, COUNT(DISTINCT unit_cost) AS n FROM stock_batches WHERE product_id = ?', [rice])).toEqual({ low: 250, n: 2 });
+  expect(await db.get('SELECT MIN(unit_price) AS low, COUNT(DISTINCT unit_cost) AS n FROM stock_batches WHERE product_id = ?', [rice])).toEqual({ low: 200, n: 2 });
+  // The 10 that still have the old price are now the 2nd price. Turning that off gives all stock the new price
+  await saveProduct(db, admin, { ...(await getProduct(db, rice))!, second: null }, rice);
+  expect(await db.get('SELECT MIN(unit_price) AS low FROM stock_batches WHERE product_id = ?', [rice])).toEqual({ low: 250 });
 });
 
 test('a delivery that fails changes nothing', async () => {
@@ -238,7 +241,7 @@ test('the first supplier of a product is the main one', async () => {
 test('an update keeps the customers of a phone that has version 3', async () => {
   await db.run("INSERT INTO customers (name, phone) VALUES ('Kamal', '1')");
   await db.write((tx) => tx.exec(`ALTER TABLE customers DROP COLUMN email; ALTER TABLE customers DROP COLUMN address;
-    ALTER TABLE customers DROP COLUMN notes; DROP TABLE cloud_sales; PRAGMA user_version = 3;`));
+    ALTER TABLE customers DROP COLUMN notes; DROP TABLE cloud_sales; ALTER TABLE sale_items DROP COLUMN is_parcel; ${UNDO_008} PRAGMA user_version = 3;`));
   await migrate(db);
   expect(await listCustomers(db, 'kamal')).toMatchObject([{ email: '', notes: '' }]);
 });

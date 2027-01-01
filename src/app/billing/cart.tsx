@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { CHARGE_LABELS, chargeFor, getTotals, lineSubtotal, lowerQuantity, setLineDiscount, type Amount, type CartLine } from '@/services/cart';
+import { billedPrice, PARCEL_FEE, CHARGE_LABELS, chargeFor, EXTRA_LABELS, getTotals, lineSubtotal, lowerQuantity, setLineDiscount, type Amount, type CartLine, type Extras } from '@/services/cart';
 import { formatMoney } from '@/services/money';
 import { formatQuantity, parseNumber, round6 } from '@/services/numbers';
 import { can } from '@/services/permissions';
@@ -10,7 +10,8 @@ import { billHtml } from '@/services/receipt';
 import { getProvisionalBill } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
-import { Button, Card, Choice, Field, Message, Screen, Toggle, useAction } from '@/ui/components';
+import { AmountRow } from '@/ui/AmountRow';
+import { Body, Button, Card, Choice, Field, Message, Screen, Toggle, useAction } from '@/ui/components';
 import { ApprovalSheet } from '@/ui/ApprovalSheet';
 import { confirm } from '@/ui/confirm';
 import { printReceipt } from '@/ui/print';
@@ -37,11 +38,13 @@ export default function CartScreen() {
   const [editing, setEditing] = useState<CartLine | null>(null);
   const [discounting, setDiscounting] = useState<CartLine | 'bill' | null>(null);
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
-  const charge = chargeFor(settings, orderType);
-  const totals = getTotals(cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : charge);
+  const { bill } = cart;
+  const charge = bill ? null : chargeFor(settings, orderType);
+  const totals = getTotals(cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : charge, { extras: cart.extras });
   const mayDiscountBill = can(user, 'can_apply_bill_discount') || can(cart.approvedBy, 'can_apply_bill_discount');
   const mayDiscountItems = can(user, 'can_apply_item_discount') || can(cart.approvedBy, 'can_apply_item_discount');
   // Asks a manager first when this person may not give the discount
+  const [typingExtras, setTypingExtras] = useState(false);
   const [asking, setAsking] = useState<CartLine | 'bill' | null>(null);
   const discount = (what: CartLine | 'bill') => ((what === 'bill' ? mayDiscountBill : mayDiscountItems) ? setDiscounting(what) : setAsking(what));
 
@@ -59,15 +62,23 @@ export default function CartScreen() {
     ]);
   };
   const clear = () => confirm(
-    cart.table ? `Cancel the order of table ${cart.table.number}?` : 'Clear this bill?', 'All items will be removed.', 'Remove all',
+    bill ? `Close bill ${bill.invoice_number}?` : cart.table ? `Cancel the order of table ${cart.table.number}?` : 'Clear this bill?',
+    bill ? 'The saved bill stays as it is. New items are not added.' : 'All items will be removed.', bill ? 'Close bill' : 'Remove all',
     () => void run(async () => { await cart.change(() => []); cart.reset(); router.back(); }));
   const provisional = () => run(async () => {
     await printReceipt(billHtml(await getProvisionalBill(db, user, settings, { ...cart, orderType }), settings), settings);
   });
 
-  if (!cart.lines.length) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;
+  if (!cart.lines.length && !bill) return <Screen><Message kind="info" text="The bill is empty." /></Screen>;
   return (
     <Screen>
+      {bill ? (
+        <Card title={`Bill ${bill.invoice_number}`}>
+          {bill.items.map((i, n) => <Body key={n}>{formatQuantity(i.quantity)}{i.unit ? ` ${i.unit}` : ''} x {i.product_name}  •  {formatMoney(i.subtotal, settings)}</Body>)}
+          <AmountRow label="Paid before" amount={bill.total} strong />
+          <Body>These items are saved and cannot be changed here. New items are below.</Body>
+        </Card>
+      ) : null}
       {cart.lines.map((line) => (
         <Card key={line.key}>
           <View style={styles.between}>
@@ -75,7 +86,7 @@ export default function CartScreen() {
             <Text style={styles.name}>{formatMoney(lineSubtotal(line), settings)}</Text>
           </View>
           <Text style={styles.detail}>
-            {formatMoney(line.unit_price, settings)}{line.unit ? ` per ${line.unit}` : ''}
+            {formatMoney(billedPrice(line), settings)}{line.unit ? ` per ${line.unit}` : ''}
             {line.discount_amount > 0 ? `  •  ${formatMoney(line.discount_amount, settings)} off each` : ''}
             {kot.enabled && line.kot_sent_qty > 0 ? `  •  ${formatQuantity(line.kot_sent_qty)} sent to the kitchen` : ''}
           </Text>
@@ -86,26 +97,29 @@ export default function CartScreen() {
             <Step label="Discount" onPress={() => discount(line)} />
             <Step label="Remove" onPress={() => void items.run(() => setQuantity(line, 0))} />
           </View>
-          {orderType === 'dine_in' ? (
-            <Toggle
-              label="Pack to take home" value={line.is_parcel}
-              onChange={(is_parcel) => void items.run(() => cart.change((lines) => lines.map((l) => (l.key === line.key ? { ...l, is_parcel } : l))))}
-            />
-          ) : null}
+          <Toggle
+            label={`Pack to take home (+${formatMoney(PARCEL_FEE, settings)} each)`} value={line.is_parcel}
+            onChange={(is_parcel) => void items.run(() => cart.change((lines) => lines.map((l) => (l.key === line.key ? { ...l, is_parcel } : l))))}
+          />
         </Card>
       ))}
       <Card>
         <Totals totals={totals} chargeLabel={charge ? CHARGE_LABELS[charge.kind] : ''} />
-        <Button title={cart.billDiscount ? 'Change bill discount' : 'Bill discount'} variant="secondary" onPress={() => discount('bill')} />
+        {bill ? <AmountRow label="New bill total" amount={bill.total + totals.total} strong /> : (
+          <>
+            <Button title={cart.billDiscount ? 'Change bill discount' : 'Bill discount'} variant="secondary" onPress={() => discount('bill')} />
+            <Button title="Table Bill / Counter Bill" variant="secondary" onPress={() => setTypingExtras(true)} />
+          </>
+        )}
         {mayDiscountBill && charge ? (
           <Toggle label={CHARGE_LABELS[charge.kind]} value={!cart.waiveCharge} onChange={(on) => cart.set({ waiveCharge: !on })} />
         ) : null}
       </Card>
       <Message text={action.error || items.error} />
       {kot.enabled ? <Button title="Send to kitchen" variant="secondary" onPress={() => void run(kot.send)} busy={busy} disabled={!kot.unsent} /> : null}
-      {orderType ? <Button title="Print bill before payment" variant="secondary" onPress={provisional} disabled={busy} /> : null}
-      <Button title={`Pay ${formatMoney(totals.total, settings)}`} onPress={pay} disabled={busy} />
-      <Button title={cart.table ? 'Cancel table order' : 'Clear bill'} variant="danger" onPress={clear} disabled={busy} />
+      {orderType && !bill ? <Button title="Print bill before payment" variant="secondary" onPress={provisional} disabled={busy} /> : null}
+      <Button title={`Pay ${formatMoney(totals.total, settings)}`} onPress={pay} disabled={busy || !cart.lines.length} />
+      <Button title={bill ? 'Close without adding' : cart.table ? 'Cancel table order' : 'Clear bill'} variant="danger" onPress={clear} disabled={busy} />
 
       {asking ? (
         <ApprovalSheet
@@ -116,7 +130,7 @@ export default function CartScreen() {
       ) : null}
       {editing ? (
         <QuantitySheet
-          title={editing.product_name} unit={editing.unit} initial={formatQuantity(editing.quantity)}
+          title={editing.product_name} unit={editing.unit} unitPrice={billedPrice(editing) - editing.discount_amount} initial={formatQuantity(editing.quantity)}
           onSave={async (quantity) => {
             if (editing.unit === null && !Number.isInteger(quantity)) throw new Error('This product is sold in whole numbers.');
             await setQuantity(editing, quantity);
@@ -124,6 +138,7 @@ export default function CartScreen() {
           onClose={() => setEditing(null)}
         />
       ) : null}
+      {typingExtras ? <ExtrasSheet initial={cart.extras} onSave={(extras) => cart.set({ extras })} onClose={() => setTypingExtras(false)} /> : null}
       {discounting === 'bill' ? (
         <DiscountSheet
           title="Bill discount" onClose={() => setDiscounting(null)}
@@ -142,6 +157,21 @@ export default function CartScreen() {
         />
       ) : null}
     </Screen>
+  );
+}
+
+function ExtrasSheet({ initial, onSave, onClose }: { initial: Extras; onSave: (extras: Extras) => void; onClose: () => void }) {
+  const [table, setTable] = useState(initial.table ? String(initial.table) : '');
+  const [counter, setCounter] = useState(initial.counter ? String(initial.counter) : '');
+  const { error, run } = useAction();
+  return (
+    <Sheet title="Table Bill / Counter Bill" onClose={onClose}>
+      <Body>These amounts are printed after the items and added to the total.</Body>
+      <Field label={EXTRA_LABELS.table} value={table} onChangeText={setTable} keyboardType="decimal-pad" />
+      <Field label={EXTRA_LABELS.counter} value={counter} onChangeText={setCounter} keyboardType="decimal-pad" />
+      <Message text={error} />
+      <Button title="Save" onPress={() => run(async () => { onSave({ table: parseNumber(table, EXTRA_LABELS.table), counter: parseNumber(counter, EXTRA_LABELS.counter) }); onClose(); })} />
+    </Sheet>
   );
 }
 

@@ -20,8 +20,9 @@ const DISCOUNTS = [
 interface Form {
   name: string; barcode: string; category: string; tax: string; hsn: string; description: string;
   price: string; cost: string; wholesale: string; stock: string; minStock: string;
-  discountType: DiscountType; discount: string; unlimited: boolean; unit: string; expiry: string;
+  discountType: DiscountType; discount: string; unlimited: boolean; unit: string; expiry: string; made: string;
   image: string | null; variants: VariantForm[] | null;
+  hasSecond: boolean; price2: string; cost2: string; stock2: number; add2: string; inStore: boolean;
 }
 
 const show = (value: number) => (value ? String(value) : '');
@@ -31,7 +32,8 @@ const toForm = (p: ProductInput): Form => ({
   hsn: p.hsn_sac_code, description: p.description, price: show(p.price), cost: show(p.cost),
   wholesale: show(p.wholesale_price), stock: show(p.stock), minStock: String(p.min_stock_level),
   discountType: p.discount_type, discount: show(p.discount_value), unlimited: p.is_unlimited, unit: p.unit ?? '',
-  expiry: p.expire_date, image: p.image_path,
+  expiry: p.expire_date, made: p.manufactured_date ?? '', image: p.image_path,
+  hasSecond: !!p.second, price2: show(p.second?.price ?? 0), cost2: show(p.second?.cost ?? 0), stock2: p.second?.stock ?? 0, add2: '', inStore: false,
   variants: p.variants && p.variants.map((v) => ({
     id: v.id, path: v.path, barcode: v.barcode, price: show(v.price), cost: show(v.cost),
     wholesale_price: show(v.wholesale_price), min_stock_level: String(v.min_stock_level), stock: show(v.stock), is_active: v.is_active,
@@ -44,7 +46,11 @@ const toInput = (f: Form): ProductInput => ({
   wholesale_price: parseNumber(f.wholesale, 'Wholesale price'), stock: parseNumber(f.stock, 'Opening stock'),
   min_stock_level: parseNumber(f.minStock, 'Minimum stock'), discount_type: f.discountType,
   discount_value: parseNumber(f.discount, 'Discount'), is_unlimited: f.unlimited, unit: f.unit || null,
-  expire_date: f.expiry.trim(), image_path: f.image,
+  expire_date: f.expiry.trim(), manufactured_date: f.made.trim(), image_path: f.image, inStore: f.inStore,
+  ...(f.variants || f.unlimited || f.unit ? {} : {
+    second: f.hasSecond
+      ? { price: parseNumber(f.price2, '2nd selling price'), cost: parseNumber(f.cost2, '2nd cost'), stock: f.stock2, add: parseNumber(f.add2, '2nd quantity') } : null,
+  }),
   variants: f.variants && f.variants.map((v) => ({
     id: v.id, path: v.path, barcode: v.barcode, is_active: v.is_active, price: parseNumber(v.price, 'Price'),
     cost: parseNumber(v.cost, 'Cost'), wholesale_price: parseNumber(v.wholesale_price, 'Wholesale price'),
@@ -77,7 +83,7 @@ export default function ProductScreen() {
       setForm(product ? toForm(product) : {
         name: '', barcode: '', category: '', tax: '', hsn: '', description: '', price: '', cost: '', wholesale: '',
         stock: '', minStock: settings.default_min_stock, discountType: 'none', discount: '', unlimited: false, unit: '',
-        expiry: '', image: null, variants: null,
+        expiry: '', made: '', image: null, variants: null, hasSecond: false, price2: '', cost2: '', stock2: 0, add2: '', inStore: false,
       });
     };
     load().catch((e) => setLoadError(errorMessage(e)));
@@ -86,7 +92,7 @@ export default function ProductScreen() {
   if (!form) return <Screen><Message text={loadError} /></Screen>;
 
   const change = (changes: Partial<Form>) => setForm({ ...form, ...changes });
-  const text = (key: 'name' | 'barcode' | 'hsn' | 'description' | 'price' | 'cost' | 'wholesale' | 'stock' | 'minStock' | 'discount' | 'expiry') =>
+  const text = (key: 'name' | 'barcode' | 'hsn' | 'description' | 'price' | 'cost' | 'wholesale' | 'stock' | 'minStock' | 'discount' | 'expiry' | 'made' | 'price2' | 'cost2' | 'add2') =>
     ({ value: form[key], onChangeText: (value: string) => change({ [key]: value }) });
 
   const save = () => run(async () => {
@@ -133,9 +139,23 @@ export default function ProductScreen() {
         <Card title="Stock">
           <Toggle label="Unlimited stock (not counted)" value={form.unlimited} onChange={(unlimited) => change({ unlimited })} />
           {form.unlimited || id ? null : <Field label="Opening stock" keyboardType="decimal-pad" {...text('stock')} />}
-          <Field label="Barcode" hint="Leave empty to make one" keyboardType="number-pad" {...text('barcode')} />
+          <Field label="Barcode" hint="Leave empty to make one" autoCapitalize="characters" autoCorrect={false} {...text('barcode')} />
           <Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} />
+          <Field label="Manufactured date (optional)" hint="Printed on barcode labels, with the expiry date" placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" {...text('made')} />
           <Field label="Expiry date (optional)" placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" {...text('expiry')} />
+        </Card>
+      )}
+      {form.variants || form.unlimited || form.unit ? null : (
+        <Card title="2nd price">
+          <Toggle label="Add a 2nd price" value={form.hasSecond} onChange={(hasSecond) => change({ hasSecond })} />
+          {form.hasSecond ? (
+            <>
+              <Field label="2nd selling price" required keyboardType="decimal-pad" {...text('price2')} />
+              <Field label="2nd cost" required keyboardType="decimal-pad" {...text('cost2')} />
+              <Field label={form.stock2 ? 'Add more at the 2nd price' : '2nd quantity'} hint={form.stock2 ? `${form.stock2} in stock at the 2nd price` : undefined} keyboardType="number-pad" {...text('add2')} />
+              <Message kind="info" text="When it is sold, the cashier chooses which price." />
+            </>
+          ) : form.stock2 ? <Message kind="info" text={`${form.stock2} in stock at the 2nd price will take the selling price above.`} /> : null}
         </Card>
       )}
       {id && !form.unlimited ? (form.variants ?? [{ id, path: [] }]).filter((v) => v.id).map((v) => (
@@ -151,6 +171,7 @@ export default function ProductScreen() {
       {id && !form.variants ? (
         <Row icon="business-outline" title="Suppliers of this product" subtitle="Unsaved changes on this page are kept" onPress={() => router.push(`/inventory/suppliers/${id}`)} />
       ) : null}
+      {id || form.unlimited ? null : <Card><Toggle label="Also keep this product in the Store" value={form.inStore} onChange={(inStore) => change({ inStore })} /></Card>}
       <Card title="Discount and tax">
         <Choice label="Discount" value={form.discountType} options={DISCOUNTS} onChange={(discountType) => change({ discountType })} />
         {form.discountType === 'none' ? null : <Field label="Discount value" keyboardType="decimal-pad" {...text('discount')} />}

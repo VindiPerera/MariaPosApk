@@ -22,3 +22,23 @@ export async function createTestDb({ empty = false } = {}): Promise<Database> {
   if (!empty) await migrate(db);
   return db;
 }
+
+/** Undoes the newest migration, for a test that pretends to have an older database. */
+export const UNDO_008 = `
+DROP TABLE warehouse_stock;
+DROP TABLE warehouse_history;
+DROP TABLE stock_transfer_items;
+DROP TABLE stock_transfers;
+DROP TABLE payroll_items;
+DROP TABLE payroll_runs;
+DROP TABLE attendance_records;
+DROP TABLE employees;
+ALTER TABLE sales DROP COLUMN packing_charge_amount;
+ALTER TABLE sales DROP COLUMN others_charge_amount;
+ALTER TABLE sales DROP COLUMN extras_cash_amount;
+ALTER TABLE users DROP COLUMN hidden_pages;
+ALTER TABLE users DROP COLUMN sales_view_mode;
+ALTER TABLE users DROP COLUMN sales_view_limit;
+ALTER TABLE products DROP COLUMN manufactured_date;
+ALTER TABLE products DROP COLUMN store_only;
+`;

@@ -16,6 +16,7 @@ export default function SettingsScreen() {
       {settings.restaurant_mode === '1' && settings.table_management_enabled === '1' ? (
         <Row icon="phone-portrait-outline" title="Waiter phones" subtitle={settings.waiter_api_enabled === '1' ? 'On: waiters can send orders' : 'Off'} onPress={() => router.push('/settings/waiter')} />
       ) : null}
+      <Row icon="scale-outline" title="Weighing scale" subtitle={settings.scale_enabled === '1' ? 'On: fills in the weight' : 'Off'} onPress={() => router.push('/settings/scale')} />
       <Row icon="cloud-outline" title="Cloud sync and SMS" subtitle="Share data between devices" onPress={() => router.push('/settings/cloud')} />
       <Row icon="save-outline" title="Backup and restore" subtitle={settings.last_backup_at ? `Last backup ${settings.last_backup_at.slice(0, 10)}` : 'No backup yet'} onPress={() => router.push('/settings/backup')} />
       <Row icon="barcode-outline" title="Barcode labels" subtitle="Label size and paper" onPress={() => router.push('/settings/labels')} />

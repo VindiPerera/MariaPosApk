@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { getAlerts } from '@/services/alerts';
 import { needsBackup } from '@/services/backup';
-import { can, ROLE_LABELS, type PermissionKey } from '@/services/permissions';
+import { can, canOpen, isHidden, ROLE_LABELS, type Page, type PermissionKey } from '@/services/permissions';
 import type { SettingKey } from '@/services/settings';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { describeSync, useSync } from '@/stores/sync';
@@ -18,6 +18,7 @@ interface Tile {
   icon: IconName;
   needs?: PermissionKey | 'admin';
   restaurant?: boolean;
+  page?: Page;
   /** Also hidden while this option is off. */
   option?: SettingKey;
   /** Without a page yet: shown greyed out until its phase is built. */
@@ -36,11 +37,13 @@ const TILES: Tile[] = [
   { title: 'Credit', icon: 'card-outline', needs: 'can_access_credit', open: () => router.push('/credit') },
   { title: 'Suppliers', icon: 'business-outline', needs: 'can_manage_inventory', open: () => router.push('/suppliers') },
   { title: 'Stock receiving', icon: 'download-outline', needs: 'can_manage_inventory', open: () => router.push('/receiving') },
+  { title: 'Store', icon: 'business-outline', needs: 'can_manage_inventory', open: () => router.push('/store') },
   { title: 'Reports', icon: 'bar-chart-outline', needs: 'can_view_reports', open: () => router.push('/reports') },
   { title: 'Expenses', icon: 'wallet-outline', needs: 'can_manage_expenses', open: () => router.push('/expenses') },
   { title: 'Bank & cash', icon: 'library-outline', needs: 'can_manage_bank', open: () => router.push('/bank') },
   { title: 'Shifts', icon: 'swap-horizontal-outline', open: () => router.push('/shifts') },
-  { title: 'Till', icon: 'cash-outline', open: () => router.push('/till') },
+  { title: 'Till', page: 'till', icon: 'cash-outline', open: () => router.push('/till') },
+  { title: 'Payroll', icon: 'people-circle-outline', needs: 'can_manage_payroll', open: () => router.push('/payroll') },
   { title: 'Users', icon: 'person-add-outline', needs: 'can_manage_users', open: () => router.push('/users') },
   { title: 'Settings', icon: 'settings-outline', needs: 'admin', open: () => router.push('/settings') },
 ];
@@ -52,9 +55,9 @@ export default function HomeScreen() {
   const signOut = useApp((s) => s.signOut);
   const accent = useAccent();
   const { status, busy, syncNow } = useSync();
-  const tiles = TILES.filter(({ needs, restaurant, option }) =>
+  const tiles = TILES.filter(({ needs, page, restaurant, option }) =>
     (!restaurant || settings.restaurant_mode === '1') && (!option || settings[option] === '1')
-    && (!needs || (needs === 'admin' ? user.role === 'admin' : can(user, needs))));
+    && (!needs || (needs === 'admin' ? user.role === 'admin' : canOpen(user, needs))) && !(page && isHidden(user, page)));
 
   const confirmSignOut = () =>
     Alert.alert('Sign out?', undefined, [

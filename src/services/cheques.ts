@@ -5,6 +5,7 @@ import { logAction } from './audit';
 import { entryTime, insertEntry, requireAccount, requireBank } from './bank';
 import type { Actor } from './permissions';
 import { isDay, toMoney } from './settlement';
+import { visible, type SalesLimit } from './salesLimit';
 import { localNow, utcNow } from './time';
 import { uuid5 } from './uuid5';
 
@@ -27,11 +28,11 @@ export interface Cheque {
   bank_name: string; cheque_date: string; amount: number; status: ChequeStatus; account_name: string; entry_uuid: string | null;
   settled_date: string | null; notes: string;
 }
-const CHEQUE = `
+const chequeSql = (limit?: SalesLimit | null) => `
   SELECT c.id, c.uuid, c.direction, c.source_type, c.source_uuid, COALESCE(c.party, '') AS party, COALESCE(c.cheque_no, '') AS cheque_no,
     COALESCE(c.bank_name, '') AS bank_name, COALESCE(c.cheque_date, '') AS cheque_date, c.amount, c.status, COALESCE(a.name, '') AS account_name,
     c.entry_uuid, c.settled_date, COALESCE(c.notes, '') AS notes
-  FROM bank_cheques c LEFT JOIN bank_accounts a ON a.id = c.account_id WHERE c.deleted = 0`;
+  FROM ${visible(limit).cheques} c LEFT JOIN bank_accounts a ON a.id = c.account_id WHERE c.deleted = 0`;
 
 async function logEvent(tx: SqlDriver, cheque: { uuid: string; amount: number }, event: {
   action: string; status: string; note?: string; account?: string; user?: string; at?: string; uuid?: string;
@@ -98,21 +99,21 @@ export async function refreshCheques(db: Database): Promise<void> {
   });
 }
 
-export const listCheques = (db: Database, filter: { direction: ChequeDirection; status: 'pending' | 'done'; search: string }, limit = 50) =>
+export const listCheques = (db: Database, filter: { direction: ChequeDirection; status: 'pending' | 'done'; search: string }, limit = 50, salesLimit?: SalesLimit | null) =>
   db.all<Cheque>(
-    `${CHEQUE} AND c.direction = ?1 AND (c.status = 'pending') = ?2
+    `${chequeSql(salesLimit)} AND c.direction = ?1 AND (c.status = 'pending') = ?2
        AND (c.party LIKE ?3 ESCAPE '\\' OR c.cheque_no LIKE ?3 ESCAPE '\\' OR c.bank_name LIKE ?3 ESCAPE '\\' OR c.notes LIKE ?3 ESCAPE '\\')
      ORDER BY CASE WHEN ?2 THEN c.cheque_date END, c.cheque_date DESC, c.id DESC LIMIT ?4`,
     [filter.direction, filter.status === 'pending' ? 1 : 0, `%${filter.search.trim().replace(/[\\%_]/g, '\\$&')}%`, limit],
   );
-export const getCheque = (db: Pick<SqlDriver, 'get'>, id: number) => db.get<Cheque>(`${CHEQUE} AND c.id = ?`, [id]);
+export const getCheque = (db: Pick<SqlDriver, 'get'>, id: number) => db.get<Cheque>(`${chequeSql()} AND c.id = ?`, [id]);
 
 export interface ChequeTotals { direction: ChequeDirection; count: number; total: number; due: number }
 /** Cheques that have not passed yet. `due` counts those whose date has come. */
-export const getChequeTotals = (db: Database) =>
+export const getChequeTotals = (db: Database, limit?: SalesLimit | null) =>
   db.all<ChequeTotals>(
     `SELECT direction, COUNT(*) AS count, SUM(amount) AS total, SUM(cheque_date <= date('now', 'localtime')) AS due
-     FROM bank_cheques WHERE deleted = 0 AND status = 'pending' GROUP BY direction`,
+     FROM ${visible(limit).cheques} WHERE deleted = 0 AND status = 'pending' GROUP BY direction`,
   );
 
 export interface ChequeEvent { id: number; action: string; status_after: string; account_name: string; user_name: string; note: string; event_at: string }

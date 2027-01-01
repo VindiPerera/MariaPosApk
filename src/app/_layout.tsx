@@ -3,7 +3,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
-import { can } from '@/services/permissions';
+import { can, canOpen, isHidden } from '@/services/permissions';
 import { useApp } from '@/stores/app';
 import { Body, Button, Card, Screen } from '@/ui/components';
 import { Background } from '@/ui/Background';
@@ -100,6 +100,8 @@ export default function RootLayout() {
           <Stack.Screen name="sales/index" options={{ title: 'Sales history' }} />
           <Stack.Screen name="shifts/index" options={{ title: 'Shifts' }} />
           <Stack.Screen name="shifts/[id]" options={{ title: 'Shift report' }} />
+        </Stack.Protected>
+        <Stack.Protected redirectTo={first} guard={signedIn && !isHidden(user, 'till')}>
           <Stack.Screen name="till/index" options={{ title: 'Till' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_process_returns')}>
@@ -107,13 +109,13 @@ export default function RootLayout() {
           <Stack.Screen name="sales/returns" options={{ title: 'Returns' }} />
           <Stack.Screen name="sales/return/[id]" options={{ title: 'Return items' }} />
         </Stack.Protected>
-        <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_manage_expenses')}>
+        <Stack.Protected redirectTo={first} guard={signedIn && canOpen(user, 'can_manage_expenses')}>
           <Stack.Screen name="expenses/index" options={{ title: 'Expenses' }} />
           <Stack.Screen name="expenses/[id]" options={{ title: 'Expense' }} />
           <Stack.Screen name="expenses/plans" options={{ title: 'Repeating expenses' }} />
           <Stack.Screen name="expenses/categories" options={{ title: 'Expense categories' }} />
         </Stack.Protected>
-        <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_manage_bank')}>
+        <Stack.Protected redirectTo={first} guard={signedIn && canOpen(user, 'can_manage_bank')}>
           <Stack.Screen name="bank/index" options={{ title: 'Bank & cash' }} />
           <Stack.Screen name="bank/[id]" options={{ title: 'Account' }} />
           <Stack.Screen name="bank/account/[id]" options={{ title: 'Account' }} />
@@ -127,11 +129,11 @@ export default function RootLayout() {
           <Stack.Screen name="reports/index" options={{ title: 'Reports' }} />
           <Stack.Screen name="reports/[key]" options={{ title: 'Report' }} />
         </Stack.Protected>
-        <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_manage_users')}>
+        <Stack.Protected redirectTo={first} guard={signedIn && canOpen(user, 'can_manage_users')}>
           <Stack.Screen name="users/index" options={{ title: 'Users' }} />
           <Stack.Screen name="users/[id]" options={{ title: 'User' }} />
         </Stack.Protected>
-        <Stack.Protected redirectTo={first} guard={signedIn && can(user, 'can_manage_customers')}>
+        <Stack.Protected redirectTo={first} guard={signedIn && canOpen(user, 'can_manage_customers')}>
           <Stack.Screen name="customers/index" options={{ title: 'Customers' }} />
           <Stack.Screen name="customers/[id]" options={{ title: 'Customer' }} />
         </Stack.Protected>
@@ -155,8 +157,20 @@ export default function RootLayout() {
           <Stack.Screen name="inventory/taxes" options={{ title: 'Taxes' }} />
           <Stack.Screen name="inventory/labels/[id]" options={{ title: 'Barcode labels' }} />
           <Stack.Screen name="inventory/import" options={{ title: 'Import products' }} />
+          <Stack.Screen name="store/index" options={{ title: 'Store' }} />
+          <Stack.Screen name="store/product/[id]" options={{ title: 'Store product' }} />
+          <Stack.Screen name="store/transfer" options={{ title: 'Transfer to shop' }} />
+          <Stack.Screen name="store/history" options={{ title: 'Store history' }} />
           <Stack.Screen name="wastage/index" options={{ title: 'Wastage' }} />
           <Stack.Screen name="wastage/[id]" options={{ title: 'Wastage' }} />
+        </Stack.Protected>
+        <Stack.Protected redirectTo={first} guard={signedIn && canOpen(user, 'can_manage_payroll')}>
+          <Stack.Screen name="payroll/index" options={{ title: 'Payroll' }} />
+          <Stack.Screen name="payroll/employees/index" options={{ title: 'Employees' }} />
+          <Stack.Screen name="payroll/employees/[id]" options={{ title: 'Employee' }} />
+          <Stack.Screen name="payroll/attendance/index" options={{ title: 'Attendance' }} />
+          <Stack.Screen name="payroll/attendance/[id]" options={{ title: 'Leave and overtime' }} />
+          <Stack.Screen name="payroll/run" options={{ title: 'Salaries' }} />
         </Stack.Protected>
         <Stack.Protected redirectTo={first} guard={isAdmin}>
           <Stack.Screen name="settings/index" options={{ title: 'Settings' }} />
@@ -168,6 +182,7 @@ export default function RootLayout() {
           <Stack.Screen name="settings/cloud" options={{ title: 'Cloud sync and SMS' }} />
           <Stack.Screen name="settings/backup" options={{ title: 'Backup and restore' }} />
           <Stack.Screen name="settings/labels" options={{ title: 'Barcode labels' }} />
+          <Stack.Screen name="settings/scale" options={{ title: 'Weighing scale' }} />
           <Stack.Screen name="settings/waiter" options={{ title: 'Waiter phones' }} />
           <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
           <Stack.Screen name="settings/license" options={{ title: 'License' }} />

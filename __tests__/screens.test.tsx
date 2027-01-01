@@ -12,6 +12,7 @@ import { addPlan, saveExpense, saveExpenseCategory } from '@/services/expenses';
 import { sendKot } from '@/services/kot';
 import { startTrial } from '@/services/license';
 import { addPromoCode } from '@/services/loyalty';
+import { saveEmployee, saveSalaries, getSalaries } from '@/services/payroll';
 import { can, defaultPermissions, type Actor, type Role } from '@/services/permissions';
 import { saveProduct, type ProductInput } from '@/services/products';
 import { REPORTS } from '@/services/reports';
@@ -20,6 +21,7 @@ import { checkout, type Payment } from '@/services/sales';
 import { loadSettings, saveSettings } from '@/services/settings';
 import { addTillEntry, closeShift, startShift } from '@/services/shifts';
 import { adjustStock } from '@/services/stock';
+import { addToStore, receiveIntoStore, transferToShop } from '@/services/store';
 import { receiveStock, saveSupplier } from '@/services/suppliers';
 import { listTables } from '@/services/tableOrders';
 import { saveTaxClass } from '@/services/taxClasses';
@@ -101,6 +103,14 @@ async function busyShop() {
   await addTillEntry(db, admin, 'Cash In', 100, 'Change');
   await saveUser(db, admin, { username: 'cashier', full_name: 'QA Person', email: '', role: 'cashier', permissions: defaultPermissions('cashier'), password: 'cash123' });
   await db.run("INSERT INTO cloud_sales (invoice_number, sale_date, cashier, total_amount, payment_method, items) VALUES ('1', '2026-01-01 10:00:00', 'x', 5, 'cash', '[{\"product_name\":\"Tea\",\"quantity\":1,\"unit_price\":5}]')");
+  await addToStore(db, admin, await idOf('Rice'));
+  await receiveIntoStore(db, admin, await idOf('Rice'), { quantity: 20, cost: 140, reference: 'S1' });
+  await transferToShop(db, admin, [{ id: await idOf('Rice'), quantity: 5 }], 'Shelf');
+  await saveEmployee(db, admin, {
+    employee_code: 'E1', full_name: 'Saman', contact_number: '', department: '', designation: 'Baker', date_of_joining: '', basic_salary: 60000, allowances: 5000,
+    bank_name: '', bank_account_number: '', bank_account_name: '', notes: '',
+  });
+  await saveSalaries(db, admin, today.slice(0, 7), (await getSalaries(db, today.slice(0, 7))).items);
   const [table] = await listTables(db);
   await sendKot(db, admin, await linesOf('Rice', 2), { id: table.id, number: table.table_number });
 }
@@ -109,7 +119,7 @@ const PARAMS: Record<string, string[]> = {
   'bank/entry/[id]': ['bank/entry/new?account=1'], 'bank/cheques/edit': ['bank/cheques/edit?direction=received', 'bank/cheques/edit?id=1'],
   'billing/bill/[id]': ['billing/bill/1', 'billing/bill/2?copy=1'], 'reports/[key]': Object.keys(REPORTS).map((k) => `reports/${k}`),
 };
-const WITH_NEW = ['bank/account/[id]', 'customers/[id]', 'expenses/[id]', 'inventory/[id]', 'suppliers/edit/[id]', 'users/[id]', 'wastage/[id]'];
+const WITH_NEW = ['bank/account/[id]', 'customers/[id]', 'expenses/[id]', 'inventory/[id]', 'payroll/employees/[id]', 'store/product/[id]', 'suppliers/edit/[id]', 'users/[id]', 'wastage/[id]'];
 const OTHER_START = ['_layout', 'license', 'connect', 'setup', 'restore', 'login', 'forgot', 'waiter/index', 'waiter/[id]'];
 const routes = pageNames.filter((n) => !OTHER_START.includes(n)).flatMap((name) =>
   (PARAMS[name] ?? (WITH_NEW.includes(name) ? [name.replace('[id]', 'new'), name.replace('[id]', '1')] : [name.replace('[id]', '1')]))
@@ -177,12 +187,12 @@ test.each(['manager', 'accountant', 'cashier', 'others'] as const)('%s only open
   await startShift(db, actor, 0);
   await open(actor);
   const opened: string[] = [];
-  for (const route of ['/settings', '/users', '/inventory', '/receiving', '/wastage', '/customers', '/credit', '/reports', '/expenses', '/bank', '/sales/return/1', '/sales/returns', '/billing/prices', '/billing']) {
+  for (const route of ['/settings', '/users', '/inventory', '/receiving', '/wastage', '/store', '/payroll', '/customers', '/credit', '/reports', '/expenses', '/bank', '/sales/return/1', '/sales/returns', '/billing/prices', '/billing']) {
     expect(await visit(route)).toEqual([]);
     if (path() === route) opened.push(route);
     await act(async () => { if (router.canGoBack()) router.back(); });
   }
-  const allowed = ([['/users', 'can_manage_users'], ['/inventory', 'can_manage_inventory'], ['/receiving', 'can_manage_inventory'], ['/wastage', 'can_manage_inventory'],
+  const allowed = ([['/users', 'can_manage_users'], ['/inventory', 'can_manage_inventory'], ['/receiving', 'can_manage_inventory'], ['/wastage', 'can_manage_inventory'], ['/store', 'can_manage_inventory'], ['/payroll', 'can_manage_payroll'],
     ['/customers', 'can_manage_customers'], ['/credit', 'can_access_credit'], ['/reports', 'can_view_reports'], ['/expenses', 'can_manage_expenses'],
     ['/bank', 'can_manage_bank'], ['/sales/return/1', 'can_process_returns'], ['/sales/returns', 'can_process_returns']] as const).filter(([, key]) => can(actor, key)).map(([r]) => r);
   expect(opened).toEqual([...allowed, '/billing/prices', '/billing']);

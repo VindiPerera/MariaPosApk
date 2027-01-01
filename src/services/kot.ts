@@ -20,7 +20,8 @@ export interface KotTicket {
 }
 
 export const formatOrderNumber = (value: number) => String(value).padStart(2, '0');
-export const unsentQuantity = (line: CartLine) => Math.max(round6(line.quantity - line.kot_sent_qty), 0);
+/** An amount from the calculator is nothing the kitchen can make. */
+export const unsentQuantity = (line: CartLine) => (line.custom ? 0 : Math.max(round6(line.quantity - line.kot_sent_qty), 0));
 
 /**
  * Records a kitchen ticket with only what the kitchen does not have yet, and marks it as sent.
@@ -30,8 +31,9 @@ export async function sendKot(
   db: Database, actor: Actor, lines: CartLine[], table: { id: number; number: number } | null,
   only: (line: CartLine) => boolean = () => true,
 ): Promise<{ ticket: KotTicket; lines: CartLine[] }> {
+  // Takeaway and delivery orders are packed anyway
   const items = lines.filter((l) => only(l) && unsentQuantity(l) > 0).map((l): KotItem => ({
-    product_name: l.product_name, quantity: unsentQuantity(l), is_unit: l.unit !== null, unit_label: l.unit ?? '', is_parcel: l.is_parcel,
+    product_name: l.product_name, quantity: unsentQuantity(l), is_unit: l.unit !== null, unit_label: l.unit ?? '', is_parcel: !!table && l.is_parcel,
   }));
   if (!items.length) throw new Error('The kitchen already has everything in this order.');
   const sent = lines.map((l) => (only(l) ? { ...l, kot_sent_qty: l.quantity } : l));

@@ -4,8 +4,8 @@ import { getCredit, getCustomer, takeCreditPayment } from '@/services/customers'
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { creditHtml } from '@/services/receipt';
-import { SETTLE_METHODS, type SettleMethod } from '@/services/settlement';
-import { reminderText, sendCreditReminder } from '@/services/sms';
+import { SETTLE_METHODS, toMoney, type SettleMethod } from '@/services/settlement';
+import { reminderText, sendCreditReminder, sendPaymentSms } from '@/services/sms';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
@@ -38,6 +38,8 @@ function Credit() {
   const printing = useAction();
   const sms = useAction();
   const [sent, setSent] = useState(false);
+  const receipt = useAction();
+  const [texted, setTexted] = useState(false);
   const reloadApp = useApp((s) => s.reload);
   if (!data) return <Screen><Message text={loadError} /></Screen>;
 
@@ -54,6 +56,13 @@ function Credit() {
     setNotes('');
     setBill('');
     reload();
+    // The payment is saved. An SMS that cannot be sent must not look like a payment that failed.
+    void receipt.run(async () => {
+      setTexted(false);
+      const left = (await getCredit(db, id)).owed;
+      setTexted(await sendPaymentSms(db, id, toMoney(credit.owed - left), settings));
+      await reloadApp();
+    });
   });
   const remind = () => confirm('Send a reminder by SMS?', `To ${customer.phone}:\n\n${reminderText(customer.name, credit.owed, settings)}`, 'Send', () => void sms.run(async () => {
     setSent(false);
@@ -67,6 +76,8 @@ function Credit() {
     <Screen>
       <Stack.Screen options={{ title: customer.name }} />
       <Card><AmountRow label="Still owes" amount={credit.owed} strong /></Card>
+      {receipt.error ? <Message text={`The payment is saved, but no SMS was sent. ${receipt.error}`} /> : null}
+      {texted ? <Message kind="info" text="The payment is saved, and the customer got an SMS." /> : null}
       {credit.bills.length ? (
         <Card title="Take a payment">
           <Choice

@@ -21,7 +21,7 @@ jest.mock('expo-file-system', () => {
 });
 jest.mock('../modules/printer', () => ({ Printer: { print: jest.fn(async () => undefined), getPairedDevices: jest.fn(async () => []) } }));
 jest.mock('../modules/lan', () => ({ Lan: {
-  start: jest.fn(async () => undefined), stop: jest.fn(async () => undefined), respond: jest.fn(), getAddress: () => '192.168.1.5',
+  startScale: jest.fn(async () => undefined), stopScale: jest.fn(async () => undefined), start: jest.fn(async () => undefined), stop: jest.fn(async () => undefined), respond: jest.fn(), getAddress: () => '192.168.1.5',
   addListener: () => ({ remove: () => undefined }), send: jest.fn(async () => { throw new Error('No Wi-Fi'); }),
 } }));
 

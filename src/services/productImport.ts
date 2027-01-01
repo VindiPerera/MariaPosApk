@@ -2,7 +2,7 @@ import type { Database } from '@/db/database';
 import { listCategories, saveCategory } from './categories';
 import { parseNumber } from './numbers';
 import type { Actor } from './permissions';
-import { getProduct, saveProduct, type DiscountType, type ProductInput, type VariantInput } from './products';
+import { BARCODE_RULE, getProduct, isBarcode, saveProduct, type DiscountType, type ProductInput, type VariantInput } from './products';
 import { adjustStock, requireInventory } from './stock';
 import { listTaxClasses } from './taxClasses';
 import { pathLabel, type OptionPath } from './variants';
@@ -97,7 +97,7 @@ function readRow(line: number, cell: (column: string) => string, taxes: Map<stri
   number('discount_value', 'discount_value', 'Discount');
 
   const barcode = cell('barcode');
-  if (barcode && !/^\d{1,13}$/.test(barcode)) throw new Error('A barcode can have up to 13 digits and no letters.');
+  if (barcode && !isBarcode(barcode)) throw new Error(BARCODE_RULE);
   if (barcode) values.barcode = barcode;
   if (cell('description')) values.description = cell('description');
   if (cell('hsn_sac_code')) values.hsn_sac_code = cell('hsn_sac_code');

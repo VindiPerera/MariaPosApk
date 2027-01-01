@@ -1,13 +1,15 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
+import { EXTRA_LABELS } from '@/services/cart';
 import { formatOrderNumber } from '@/services/kot';
 import { formatMoney } from '@/services/money';
 import { formatQuantity } from '@/services/numbers';
 import { can } from '@/services/permissions';
 import { billHtml, returnHtml } from '@/services/receipt';
 import { listReturnsOfSale, REFUND_METHODS, revertBill, type RefundMethod } from '@/services/returns';
-import { getBill, PAYMENT_LABELS } from '@/services/sales';
+import { getBill, getOpenBill, PAYMENT_LABELS } from '@/services/sales';
 import { useReady, useUser } from '@/stores/app';
+import { useCart } from '@/stores/cart';
 import { Body, Button, Card, Choice, Field, Message, Screen, useAction } from '@/ui/components';
 import { printReceipt, shareHtml } from '@/ui/print';
 import { Sheet } from '@/ui/Sheet';
@@ -50,6 +52,7 @@ export default function BillScreen() {
         {bill.items.map((i, n) => (
           <Body key={n}>{formatQuantity(i.quantity)}{i.unit ? ` ${i.unit}` : ''} x {i.product_name}  •  {money(i.quantity * i.unit_price)}</Body>
         ))}
+        {bill.extras.map((x) => <Body key={x.label}>{EXTRA_LABELS[x.label]}  •  {money(x.amount)}</Body>)}
       </Card>
       {returns.map((r) => (
         <Card key={r.id} title={`${r.notes.startsWith('FULL BILL REVERT') ? 'Reverted' : 'Returned'}: ${money(r.total)}`}>
@@ -63,6 +66,12 @@ export default function BillScreen() {
       <Button title={copy ? 'Print a copy' : 'Print'} onPress={() => run(async () => { await printReceipt(html(), settings); })} busy={busy} />
       <Button title="Share as PDF" variant="secondary" onPress={() => run(() => shareHtml(html(), settings, bill.items.length))} disabled={busy} />
       {copy ? null : <Button title="New bill" variant="secondary" onPress={() => router.back()} disabled={busy} />}
+      {isCredit || returns.length ? null : (
+        <Button
+          title="Add items to this bill" variant="secondary" disabled={busy}
+          onPress={() => run(async () => { await useCart.getState().openBill(await getOpenBill(db, user, id)); router.dismissTo('/billing'); })}
+        />
+      )}
       {copy && can(user, 'can_process_returns') && refunded < bill.total ? (
         <Button title="Return items" variant="secondary" onPress={() => router.push(`/sales/return/${id}`)} disabled={busy} />
       ) : null}

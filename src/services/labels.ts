@@ -55,10 +55,12 @@ function barcodeSvg(value: string): string {
   return `<svg viewBox="0 0 ${x + quiet} 10" preserveAspectRatio="none" shape-rendering="crispEdges">${bars}</svg>`;
 }
 
-export interface LabelItem { name: string; barcode: string; price: number; count: number }
+export interface LabelItem { name: string; barcode: string; price: number; count: number; /** YYYY-MM-DD */ made?: string; expires?: string }
 export const MAX_LABELS = 1000;
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const dayFirst = (date: string) => date.slice(0, 10).split('-').reverse().join('/');
 
 /** Paper size in millimetres. On a roll, one row of labels is one page. */
 export function labelPage(settings: Settings): { width: number; height: number } {
@@ -79,8 +81,9 @@ export function labelsHtml(items: LabelItem[], settings: Settings, showPrice: bo
   if (!roll && rowWidth > 204) throw new Error('These labels are too wide for A4 paper. Use fewer in a row or a smaller width.');
 
   const labels = items.flatMap((item) => {
+    const dates = [item.made && `MFD: ${dayFirst(item.made)}`, item.expires && `EXP: ${dayFirst(item.expires)}`].filter(Boolean).join('  ');
     const label = `<div class="l"><div class="n">${escapeHtml(item.name)}</div>${barcodeSvg(item.barcode)}<div class="d">${escapeHtml(item.barcode)}</div>${
-      showPrice ? `<div class="p">${escapeHtml(formatMoney(item.price, settings))}</div>` : ''}</div>`;
+      showPrice ? `<div class="p">${escapeHtml(formatMoney(item.price, settings))}</div>` : ''}${dates ? `<div class="d">${escapeHtml(dates)}</div>` : ''}</div>`;
     return Array<string>(item.count).fill(label);
   });
   const rows: string[] = [];

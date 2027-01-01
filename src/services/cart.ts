@@ -21,8 +21,10 @@ export interface CartLine {
   tax_rate: number;
   /** How much of the quantity the kitchen already has. */
   kot_sent_qty: number;
-  /** Dine-in line that is packed to take home. */
+  /** Packed to take home, which costs PARCEL_FEE for each one. */
   is_parcel: boolean;
+  /** An amount typed on the calculator, without a product of its own. */
+  custom?: boolean;
 }
 
 /** A product as the billing screen needs it. */
@@ -51,6 +53,10 @@ const SELLABLE = `
     AND t.id = COALESCE(p.tax_class_id, (SELECT id FROM tax_classes WHERE is_default = 1 AND deleted = 0 LIMIT 1))
   WHERE p.is_active = 1 AND p.deleted = 0`;
 
+/** Products of this category come first in billing, as on the desktop. */
+export const FAVOURITE = 'FAVOURITE';
+const IS_FAVOURITE = `EXISTS (SELECT 1 FROM categories f WHERE f.id = p.category_id AND f.deleted = 0 AND TRIM(f.name) = '${FAVOURITE}' COLLATE NOCASE)`;
+
 /** Products for the billing screen. Variants are shown under their main product. */
 export function listSellable(db: Database, options: { search?: string; categoryId?: number | null; limit?: number } = {}) {
   const like = `%${(options.search ?? '').trim().replace(/[\\%_]/g, '\\$&')}%`;
@@ -59,7 +65,7 @@ export function listSellable(db: Database, options: { search?: string; categoryI
        AND (p.name LIKE ?2 ESCAPE '\\' OR p.barcode LIKE ?2 ESCAPE '\\' OR EXISTS (
          SELECT 1 FROM products x WHERE x.parent_id = p.id AND x.deleted = 0 AND x.is_active = 1
            AND (x.name LIKE ?2 ESCAPE '\\' OR x.barcode LIKE ?2 ESCAPE '\\')))
-     ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?3`,
+     ORDER BY ${IS_FAVOURITE} DESC, p.name COLLATE NOCASE, p.id LIMIT ?3`,
     [options.categoryId ?? null, like, options.limit ?? 60],
   );
 }
@@ -101,9 +107,24 @@ export const getPriceTiers = (db: Pick<SqlDriver, 'all'>, productId: number) =>
     [productId],
   );
 
+/** What is left at each price, without what the cart already has. */
+export function pricesLeft(lines: CartLine[], productId: number, tiers: PriceTier[]): PriceTier[] {
+  const left = new Map<number, number>();
+  for (const t of tiers) left.set(t.price, (left.get(t.price) ?? 0) + t.quantity);
+  return [...left].map(([price, quantity]) => ({
+    price, quantity: Math.max(round6(quantity - lines.filter((l) => l.product_id === productId && l.unit_price === price)
+      .reduce((sum, l) => sum + l.quantity, 0)), 0),
+  }));
+}
+
 const round = (value: number, decimals: number) => Number(`${Math.round(Number(`${value.toFixed(8)}e${decimals}`))}e-${decimals}`);
 
-export const lineSubtotal = (line: CartLine) => round(line.quantity * (line.unit_price - line.discount_amount), 4);
+/** The desktop's price for packing one item to take home. */
+export const PARCEL_FEE = 20;
+/** What one costs on the bill, before its discount. */
+export const billedPrice = (line: Pick<CartLine, 'unit_price' | 'is_parcel'>) => round(line.unit_price + (line.is_parcel ? PARCEL_FEE : 0), 4);
+
+export const lineSubtotal = (line: CartLine) => round(line.quantity * (billedPrice(line) - line.discount_amount), 4);
 export const lineTax = (line: CartLine) => round(lineSubtotal(line) * (line.tax_rate / 100), 2);
 
 export function unitDiscount(price: number, type: DiscountType, value: number): number {
@@ -116,11 +137,11 @@ export const newLineKey = () => nextKey++;
 
 /**
  * Adds a quantity and returns the new lines. When the stock on hand has more than one selling
- * price, the quantity is split into one line per price, as on the desktop.
- * `like` adds more of a line that is already in the cart, keeping its discount and packing.
+ * price, `price` is the one the cashier chose. Without it, the quantity is split into one line per price.
+ * `like` adds more of a line that is already in the cart, keeping its price, discount and packing.
  */
 export function addToCart(
-  lines: CartLine[], product: Sellable, quantity: number, tiers: PriceTier[], options: { wholesale?: boolean; like?: CartLine } = {},
+  lines: CartLine[], product: Sellable, quantity: number, tiers: PriceTier[], options: { wholesale?: boolean; like?: CartLine; price?: number } = {},
 ): CartLine[] {
   if (!(quantity > 0)) throw new Error('Enter a quantity greater than 0.');
   if (product.has_variants) throw new Error('Choose a variant.');
@@ -135,20 +156,24 @@ export function addToCart(
 
   const { like } = options;
   const parts: PriceTier[] = [];
-  if (like && !tiers.some((t) => t.price === like.unit_price)) parts.push({ quantity, price: like.unit_price });
+  const left = pricesLeft(lines, product.id, tiers);
+  // Weighed products are still split, because one weight can use up the last of an old price
+  const chosen = product.unit === null && left.length > 1 && !product.is_unlimited ? like?.unit_price ?? options.price : undefined;
+  const atChosen = left.find((t) => t.price === chosen);
+  if (atChosen) {
+    if (quantity > atChosen.quantity) throw new Error(`Only ${formatQuantity(atChosen.quantity)} more of ${product.name} at the price ${atChosen.price}.`);
+    parts.push({ quantity, price: atChosen.price });
+  } else if (like && !tiers.some((t) => t.price === like.unit_price)) parts.push({ quantity, price: like.unit_price });
   else if (options.wholesale && product.wholesale_price > 0) parts.push({ quantity, price: product.wholesale_price });
   else if (product.is_unlimited || !tiers.length) parts.push({ quantity, price: product.price });
   else {
-    const capacity = new Map<number, number>();
-    for (const t of tiers) capacity.set(t.price, (capacity.get(t.price) ?? 0) + t.quantity);
-    let left = quantity;
-    for (const [price, available] of capacity) {
-      const used = inCart.filter((l) => l.unit_price === price).reduce((sum, l) => sum + l.quantity, 0);
-      const take = Math.min(left, Math.max(round6(available - used), 0));
-      if (take > 0) parts.push({ quantity: take, price });
-      left = round6(left - take);
+    let rest = quantity;
+    for (const tier of left) {
+      const take = Math.min(rest, tier.quantity);
+      if (take > 0) parts.push({ quantity: take, price: tier.price });
+      rest = round6(rest - take);
     }
-    if (left > 0) parts.push({ quantity: left, price: tiers[tiers.length - 1].price });
+    if (rest > 0) parts.push({ quantity: rest, price: tiers[tiers.length - 1].price });
   }
 
   const { discount_type, discount_value } = like ?? product;
@@ -204,6 +229,12 @@ export function chargeFor(settings: Settings, orderType: OrderType | null): Char
   return { kind, type: settings[`${kind}_charge_type`] === 'pct' ? 'pct' : 'flat', value };
 }
 
+/** Amounts the cashier types for the whole bill. They are not products, and are part of the total. */
+export interface Extras { table: number; counter: number }
+export const NO_EXTRAS: Extras = { table: 0, counter: 0 };
+/** In the order they are printed. */
+export const EXTRA_LABELS = { counter: 'Counter Bill', table: 'Table Bill' };
+
 export interface Totals {
   subtotal: number;
   tax: number;
@@ -212,6 +243,8 @@ export interface Totals {
   /** Money taken off for loyalty points. */
   points: number;
   charge: number;
+  /** Table Bill and Counter Bill. */
+  extras: number;
   /** Every discount together. */
   discount: number;
   total: number;
@@ -220,7 +253,7 @@ export interface Totals {
 /** Discounts and charges are worked out on the subtotal with tax, as on the desktop. */
 export function getTotals(
   lines: CartLine[], settings: Pick<Settings, 'currency_decimals'>, billDiscount?: Amount | null, charge?: Amount | null,
-  extra: { promo?: Amount | null; points?: number } = {},
+  extra: { promo?: Amount | null; points?: number; extras?: Extras } = {},
 ): Totals {
   const subtotal = round(lines.reduce((sum, l) => sum + lineSubtotal(l), 0), 4);
   const tax = round(lines.reduce((sum, l) => sum + lineTax(l), 0), 2);
@@ -234,10 +267,11 @@ export function getTotals(
   const points = take(extra.points ?? 0);
   const off = round(manual + promo + points, 4);
   const added = lines.length ? amountOf(charge) : 0;
+  const extras = lines.length && extra.extras ? round(extra.extras.table + extra.extras.counter, 2) : 0;
   return {
-    subtotal, tax, billDiscount: manual, promo, points, charge: added,
+    subtotal, tax, billDiscount: manual, promo, points, charge: added, extras,
     discount: round(lines.reduce((sum, l) => sum + l.discount_amount * l.quantity, 0) + off, 4),
     // Rounded to what is shown, so the exact amount on screen always pays the bill
-    total: round(Math.max(base - off + added, 0), Math.max(Number(settings.currency_decimals) || 0, 2)),
+    total: round(Math.max(base - off + added + extras, 0), Math.max(Number(settings.currency_decimals) || 0, 2)),
   };
 }

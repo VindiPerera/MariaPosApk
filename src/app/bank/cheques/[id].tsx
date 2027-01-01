@@ -25,9 +25,9 @@ export default function ChequeScreen() {
   const { data, error: loadError, reload } = useLoad(useCallback(async () => {
     const cheque = await getCheque(db, id);
     if (!cheque) throw new Error('This cheque no longer exists.');
-    const [accounts, events] = await Promise.all([listAccounts(db, true), listChequeEvents(db, cheque.uuid)]);
+    const [accounts, events] = await Promise.all([listAccounts(db, true, user.salesLimit), listChequeEvents(db, cheque.uuid)]);
     return { cheque, accounts, events };
-  }, [db, id]));
+  }, [db, id, user.salesLimit]));
   const { busy, error, run } = useAction();
   if (!data) return <Screen><Message text={loadError} /></Screen>;
 

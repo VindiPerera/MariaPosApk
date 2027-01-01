@@ -8,6 +8,7 @@ import { useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
+import { LimitNotice } from '@/ui/LimitNotice';
 import { useLoad } from '@/ui/useLoad';
 
 const EMPTY: CustomerInput = { name: '', phone: '', email: '', address: '', notes: '' };
@@ -22,10 +23,10 @@ export default function CustomerScreen() {
   const [limit, setLimit] = useState(PAGE);
   const load = useCallback(async () => {
     if (!id) return null;
-    const [customer, bills, points] = await Promise.all([getCustomer(db, id), listCustomerBills(db, id, limit), listPoints(db, id)]);
+    const [customer, bills, points] = await Promise.all([getCustomer(db, id, user.salesLimit), listCustomerBills(db, id, limit, user.salesLimit), listPoints(db, id)]);
     if (!customer) throw new Error('This customer no longer exists.');
     return { customer, bills, points };
-  }, [db, id, limit]);
+  }, [db, id, limit, user.salesLimit]);
   const { data, error: loadError } = useLoad(load);
   const { busy, error, run } = useAction();
   if (id && !data) return <Screen><Message text={loadError} /></Screen>;
@@ -45,6 +46,7 @@ export default function CustomerScreen() {
       <Stack.Screen options={{ title: id ? 'Customer' : 'Add customer' }} />
       {customer ? (
         <Card title="Summary">
+          <LimitNotice />
           <AmountRow label={`${customer.bills} bill(s), after returns`} amount={customer.spent} />
           <AmountRow label="Still owes" amount={customer.owed} strong />
           {settings.loyalty_enabled === '1' ? <Body>Points: {customer.points}</Body> : null}

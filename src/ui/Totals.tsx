@@ -21,6 +21,7 @@ export function Totals({ totals, chargeLabel }: { totals: Amounts; chargeLabel: 
       {totals.promo > 0 ? line('Promo code', -totals.promo) : null}
       {totals.points > 0 ? line('Points', -totals.points) : null}
       {totals.charge > 0 ? line(chargeLabel, totals.charge) : null}
+      {totals.extras > 0 ? line('Table Bill and Counter Bill', totals.extras) : null}
       {line('Total', totals.total, true)}
     </View>
   );

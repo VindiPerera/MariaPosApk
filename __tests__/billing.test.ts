@@ -73,7 +73,9 @@ test('stock limits, whole numbers and prices per batch', async () => {
   lines = await add(lines, id, 2);
   expect(lines.map((l) => [l.quantity, l.unit_price])).toEqual([[2, 200], [3, 220]]);
   await expect(add(lines, id)).rejects.toThrow('Only 5');
-  lines = await add(lowerQuantity(lines, lines[0].key, 1), id, 1, { like: lines[1] });
+  // More of a line stays at that line's price, and there is no more at 220
+  await expect(add(lowerQuantity(lines, lines[0].key, 1), id, 1, { like: lines[1] })).rejects.toThrow('Only 0 more');
+  lines = await add(lowerQuantity(lines, lines[0].key, 1), id, 1, { like: lines[0] });
   expect(lines.map((l) => [l.quantity, l.unit_price])).toEqual([[2, 200], [3, 220]]);
   await expect(add([], id, 1.5)).rejects.toThrow('whole');
   expect(await add([], await product({ name: 'Sugar', unit: 'KG', stock: 2 }), 1.25)).toMatchObject([{ quantity: 1.25, unit: 'KG' }]);
@@ -188,7 +190,7 @@ test('printed bills and tickets are escaped and complete', async () => {
   const id = await product({ name: '<b>Rice</b>' });
   const lines = await add([], id, 2);
   const bill = billHtml((await getBill(db, await sell(lines)))!, settings, { copy: true });
-  for (const text of ['Shop &#38; Co', '&#60;b&#62;Rice', 'Rs. 400.00', 'COPY']) expect(bill).toContain(text);
+  for (const text of ['Shop &#38; Co', '&#60;b&#62;Rice', 'Rs. 400.00', 'DUPLICATE / REPRINT']) expect(bill).toContain(text);
   expect(bill).not.toContain('<b>Rice');
   const provisional = await getProvisionalBill(db, admin, settings, {
     lines, orderType: 'dine_in', table: { id: 1, number: 7 }, orderNumber: null, billDiscount: null, waiveCharge: false, customer: { name: '', phone: '' },
@@ -197,6 +199,8 @@ test('printed bills and tickets are escaped and complete', async () => {
   expect(billHtml(provisional, { ...settings, bill_language: 'si' })).toContain('මුළු එකතුව');
   const { ticket } = await sendKot(db, admin, lines.map((l) => ({ ...l, is_parcel: true })), null);
   expect(kotHtml(ticket, settings)).toContain('ORDER #01');
-  expect(kotHtml(ticket, settings)).toContain('PACK');
+  // Only a table's ticket has a part to pack; a takeaway order is packed anyway
+  expect(kotHtml(ticket, settings)).not.toContain('PACK');
+  expect(kotHtml({ ...ticket, items: ticket.items.map((i) => ({ ...i, is_parcel: true })) }, settings)).toContain('PACK');
   expect(await listSellable(db, { search: 'rice' })).toHaveLength(1);
 });

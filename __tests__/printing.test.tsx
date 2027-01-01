@@ -38,7 +38,7 @@ beforeEach(async () => {
   settings = await loadSettings(db);
 });
 const bill = (payment_method: Bill['payment_method']) => ({
-  invoice_number: 'A1', date: '', cashier: '', items: [], taxes: [], charges: [], subtotal: 1, discount: 0, total: 1, paid: 1, balance: 0, payment_method,
+  invoice_number: 'A1', date: '', cashier: '', extras: [], items: [], taxes: [], charges: [], subtotal: 1, discount: 0, total: 1, paid: 1, balance: 0, payment_method,
 }) as unknown as Bill;
 
 test('kitchen tickets use their own printer only when it is set up', () => {

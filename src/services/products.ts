@@ -3,7 +3,8 @@ import type { Database } from '@/db/database';
 import type { SqlDriver, SqlValue } from '@/db/types';
 import { logAction } from './audit';
 import type { Actor } from './permissions';
-import { addBatch, OPENING_STOCK_TIME, requireInventory } from './stock';
+import { round6 } from './numbers';
+import { addBatch, changeStock, OPENING_STOCK_TIME, requireInventory } from './stock';
 import { utcNow } from './time';
 import { buildTree, MAX_VARIANTS, parseTree, pathFromAttributes, pathLabel, type OptionPath } from './variants';
 
@@ -113,9 +114,24 @@ export interface ProductInput {
   is_unlimited: boolean;
   unit: string | null;
   expire_date: string;
+  /** Printed on labels. Left out: nothing is said about it. */
+  manufactured_date?: string;
   image_path: string | null;
   /** null for an ordinary product */
   variants: VariantInput[] | null;
+  /** Stock that sells at another price. null: all stock takes the main price. Left out: nothing is said about it. */
+  second?: SecondPrice | null;
+  /** Also puts a new product on the Store's list. */
+  inStore?: boolean;
+}
+
+export interface SecondPrice {
+  price: number;
+  cost: number;
+  /** Stock at this price now. Not used when saving. */
+  stock: number;
+  /** New stock at this price. */
+  add: number;
 }
 
 interface ProductRow {
@@ -123,7 +139,7 @@ interface ProductRow {
   hsn_sac_code: string | null; price: number; cost: number | null; wholesale_price: number | null;
   stock_quantity: number | null; min_stock_level: number | null; description: string | null;
   discount_type: DiscountType | null; discount_value: number | null; is_unlimited: number; product_type: string;
-  unit: string | null; expire_date: string | null; image_path: string | null; has_variants: number;
+  unit: string | null; expire_date: string | null; manufactured_date: string | null; image_path: string | null; has_variants: number;
   variant_options: string | null; variant_attributes: string | null; is_active: number; parent_id: number | null;
 }
 
@@ -147,8 +163,30 @@ export async function getProduct(db: Database, id: number): Promise<ProductInput
     min_stock_level: row.min_stock_level ?? 0, description: row.description ?? '',
     discount_type: row.discount_type ?? 'none', discount_value: row.discount_value ?? 0,
     is_unlimited: !!row.is_unlimited, unit: row.product_type === 'unit' ? row.unit : null,
-    expire_date: row.expire_date ?? '', image_path: row.image_path, variants,
+    expire_date: row.expire_date ?? '', manufactured_date: row.manufactured_date ?? '', image_path: row.image_path, variants,
+    ...(row.has_variants || row.is_unlimited || row.product_type === 'unit' ? {} : { second: await getSecondPrice(db, id) }),
   };
+}
+
+const SECOND = `FROM stock_batches b JOIN products p ON p.id = b.product_id
+  WHERE b.product_id = ? AND b.quantity_remaining > 0 AND b.deleted = 0 AND b.unit_price > 0 AND ABS(b.unit_price - p.price) >= 0.005`;
+
+/** Stock on hand with another price than the product's. The newest one gives the price, as on the desktop. */
+async function getSecondPrice(db: Pick<SqlDriver, 'all'>, id: number): Promise<SecondPrice | null> {
+  const rows = await db.all<{ price: number; cost: number; stock: number }>(
+    `SELECT b.unit_price AS price, COALESCE(b.unit_cost, 0) AS cost, b.quantity_remaining AS stock ${SECOND} ORDER BY b.received_at, b.id`, [id]);
+  const newest = rows.at(-1);
+  return newest ? { price: newest.price, cost: newest.cost, stock: round6(rows.reduce((sum, r) => sum + r.stock, 0)), add: 0 } : null;
+}
+
+function checkSecond({ second, unit, is_unlimited, variants, price }: ProductInput, hasStock: boolean) {
+  if (!second) return;
+  if (variants || unit || is_unlimited) throw new Error('A 2nd price is only for products that are sold by the item and counted.');
+  if (!(second.price > 0)) throw new Error('Enter the 2nd selling price.');
+  if (Math.abs(second.price - price) < 0.005) throw new Error('The 2nd price must be different from the selling price.');
+  if (!(second.cost > 0)) throw new Error('Enter the 2nd cost.');
+  if (!Number.isInteger(second.add) || second.add < 0) throw new Error('The 2nd quantity must be a whole number.');
+  if (!second.add && !hasStock) throw new Error('Enter the 2nd quantity.');
 }
 
 /** Adds a product, or updates one when `id` is given. Variants are saved in the same step. */
@@ -158,14 +196,21 @@ export async function saveProduct(db: Database, actor: Actor, input: ProductInpu
   if (!name) throw new Error('Enter the product name.');
   if (input.discount_type === 'percentage' && input.discount_value > 100) throw new Error('The discount cannot be more than 100%.');
   if (input.expire_date && !isDate(input.expire_date)) throw new Error('Enter the expiry date as YYYY-MM-DD.');
+  if (input.manufactured_date && !isDate(input.manufactured_date)) throw new Error('Enter the manufactured date as YYYY-MM-DD.');
+  if (input.manufactured_date && input.expire_date && input.manufactured_date > input.expire_date) throw new Error('The manufactured date is after the expiry date.');
   const { variants } = input;
   if (variants) checkVariants(variants, input.unit);
   else checkItem(input, input.unit, name);
+  const { second } = input;
 
   return db.write(async (tx) => {
     const old = id
       ? await tx.get<ProductRow>('SELECT * FROM products WHERE id = ? AND deleted = 0', [id]) : null;
     if (id && !old) throw new Error('This product no longer exists.');
+    const savedSecond = old && second ? await getSecondPrice(tx, old.id) : null;
+    const secondIds = old && second !== undefined
+      ? (await tx.all<{ id: number }>(`SELECT b.id ${SECOND}`, [old.id])).map((b) => b.id) : [];
+    checkSecond(input, secondIds.length > 0);
     if (old?.parent_id) throw new Error('This is a variant. Edit its main product instead.');
 
     const shared = {
@@ -190,19 +235,38 @@ export async function saveProduct(db: Database, actor: Actor, input: ProductInpu
         expire_date: '', has_variants: 1, variant_options: JSON.stringify(buildTree(variants.map((v) => v.path))),
         price: Math.min(...(variants.some((v) => v.is_active) ? variants.filter((v) => v.is_active) : variants).map((v) => v.price)),
       };
-      productId = old ? old.id : await insert(tx, { ...parent, stock_quantity: 0 });
-      if (old) await update(tx, old.id, parent);
+      productId = old ? old.id : await insertProduct(tx, { ...parent, stock_quantity: 0 });
+      if (old) await updateProduct(tx, old.id, parent);
       await saveVariants(tx, actor, productId, name, shared, variants);
     } else {
       if (old?.has_variants) await removeVariants(tx, old.id);
       const product = {
         ...shared, ...image, name, price: input.price, cost: input.cost, wholesale_price: input.wholesale_price,
         min_stock_level: input.min_stock_level, is_unlimited: input.is_unlimited ? 1 : 0, expire_date: input.expire_date,
+        ...(input.manufactured_date === undefined ? {} : { manufactured_date: input.manufactured_date || null }),
         has_variants: 0, variant_options: null, barcode: await claimBarcode(tx, input.barcode, old?.id),
       };
       productId = old
-        ? await updateItem(tx, actor, old.id, product)
-        : await insertItem(tx, product, input.is_unlimited ? 0 : input.stock);
+        ? await updateItem(tx, actor, old.id, product, second ? secondIds : [])
+        : await insertItem(tx, product, input.is_unlimited ? 0 : input.stock, second);
+      if (old && second === null && secondIds.length) {
+        await tx.run(`UPDATE stock_batches SET unit_price = ?, updated_at = ? WHERE id IN (${secondIds.join(', ')})`, [input.price, utcNow()]);
+      }
+      if (old && second) {
+        // Unchanged values are left alone, so several old prices do not become one
+        if (savedSecond && (savedSecond.price !== second.price || savedSecond.cost !== second.cost)) {
+          await tx.run(`UPDATE stock_batches SET unit_price = ?, unit_cost = ?, updated_at = ? WHERE id IN (${secondIds.join(', ')})`,
+            [second.price, second.cost, utcNow()]);
+        }
+        if (second.add) {
+          await changeStock(tx, {
+            productId, quantity: second.add, type: 'manual_addition', reason: '2nd price stock', userId: actor.id, values: second,
+          });
+        }
+      }
+    }
+    if (!id && input.inStore && !input.is_unlimited) {
+      await tx.run('INSERT INTO warehouse_stock (product_id) SELECT id FROM products WHERE deleted = 0 AND COALESCE(has_variants, 0) = 0 AND (id = ?1 OR parent_id = ?1)', [productId]);
     }
     await logAction(tx, actor, id ? 'PRODUCT_EDIT' : 'PRODUCT_ADD', { type: 'product', id: productId, details: name });
     return productId;
@@ -215,6 +279,9 @@ export async function deleteProduct(db: Database, actor: Actor, id: number): Pro
   await db.write(async (tx) => {
     const row = await tx.get<{ name: string }>('SELECT name FROM products WHERE id = ? AND deleted = 0', [id]);
     if (!row) throw new Error('This product no longer exists.');
+    if (await tx.get('SELECT 1 AS found FROM warehouse_stock w JOIN products p ON p.id = w.product_id WHERE w.quantity > 0 AND p.deleted = 0 AND (p.id = ?1 OR p.parent_id = ?1)', [id])) {
+      throw new Error('The Store still has some of this product. Transfer it to the shop first, or correct its quantity there to 0.');
+    }
     await tx.run(
       `UPDATE products SET is_active = 0, deleted = 1, barcode = NULL, updated_at = ?
        WHERE deleted = 0 AND (id = ? OR parent_id = ?)`, [utcNow(), id, id],
@@ -225,7 +292,7 @@ export async function deleteProduct(db: Database, actor: Actor, id: number): Pro
 
 type Columns = Record<string, SqlValue>;
 
-async function insert(tx: SqlDriver, columns: Columns): Promise<number> {
+export async function insertProduct(tx: SqlDriver, columns: Columns): Promise<number> {
   const all: Columns = { ...columns, uuid: randomUUID(), updated_at: utcNow() };
   const names = Object.keys(all);
   const { lastInsertRowId } = await tx.run(
@@ -234,20 +301,22 @@ async function insert(tx: SqlDriver, columns: Columns): Promise<number> {
   return lastInsertRowId;
 }
 
-async function update(tx: SqlDriver, id: number, columns: Columns) {
+export async function updateProduct(tx: SqlDriver, id: number, columns: Columns) {
   const all: Columns = { ...columns, updated_at: utcNow() };
   await tx.run(`UPDATE products SET ${Object.keys(all).map((n) => `${n} = ?`).join(', ')} WHERE id = ?`, [...Object.values(all), id]);
 }
 
-async function insertItem(tx: SqlDriver, columns: Columns & { price: number; cost: number }, stock: number) {
-  const id = await insert(tx, { ...columns, stock_quantity: stock });
+async function insertItem(tx: SqlDriver, columns: Columns & { price: number; cost: number }, stock: number, second?: SecondPrice | null) {
+  const id = await insertProduct(tx, { ...columns, stock_quantity: round6(stock + (second?.add ?? 0)) });
   if (stock > 0) await addBatch(tx, id, stock, columns.cost, columns.price, OPENING_STOCK_TIME);
+  // After the opening stock and before every delivery
+  if (second?.add) await addBatch(tx, id, second.add, second.cost, second.price, OPENING_STOCK_TIME.replace(/0$/, '1'));
   return id;
 }
 
-async function updateItem(tx: SqlDriver, actor: Actor, id: number, columns: Columns & { price: number; cost: number }) {
+async function updateItem(tx: SqlDriver, actor: Actor, id: number, columns: Columns & { price: number; cost: number }, keep: number[] = []) {
   const old = await tx.get<{ cost: number | null; price: number }>('SELECT cost, price FROM products WHERE id = ?', [id]);
-  await update(tx, id, columns);
+  await updateProduct(tx, id, columns);
   if (old && old.cost !== columns.cost) {
     await tx.run(
       'INSERT INTO product_cost_history (product_id, old_cost, new_cost, changed_at, changed_by_user_id) VALUES (?, ?, ?, ?, ?)',
@@ -259,7 +328,8 @@ async function updateItem(tx: SqlDriver, actor: Actor, id: number, columns: Colu
   for (const [column, before, after] of [['unit_price', old?.price, columns.price], ['unit_cost', old?.cost, columns.cost]] as const) {
     if (before === after) continue;
     await tx.run(
-      `UPDATE stock_batches SET ${column} = ?, updated_at = ? WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0`,
+      `UPDATE stock_batches SET ${column} = ?, updated_at = ? WHERE product_id = ? AND quantity_remaining > 0 AND deleted = 0
+         ${keep.length ? `AND id NOT IN (${keep.join(', ')})` : ''}`,
       [after, utcNow(), id],
     );
   }
@@ -313,30 +383,35 @@ async function removeVariants(tx: SqlDriver, parentId: number) {
 async function hasHistory(tx: SqlDriver, id: number): Promise<boolean> {
   return !!(await tx.get(
     `SELECT 1 AS found FROM products WHERE id = ?1 AND ABS(COALESCE(stock_quantity, 0)) > 0.0001
+     UNION ALL SELECT 1 FROM warehouse_stock WHERE product_id = ?1 AND quantity > 0
      UNION ALL SELECT 1 FROM sale_items WHERE product_id = ?1
      UNION ALL SELECT 1 FROM stock_history WHERE product_id = ?1
      UNION ALL SELECT 1 FROM stock_receipts WHERE product_id = ?1 LIMIT 1`, [id],
   ));
 }
 
+/** Labels such as NB17 are kept exactly as scanned. */
+export const isBarcode = (value: string) => /^[A-Za-z0-9./-]{1,30}$/.test(value);
+export const BARCODE_RULE = 'A barcode can have up to 30 letters, digits and - . /';
+
 /** Checks a barcode, or makes one ('479' + 10 digits, like the desktop) when it is empty. */
-async function claimBarcode(tx: SqlDriver, value: string, ownId?: number): Promise<string> {
+export async function claimBarcode(tx: SqlDriver, value: string, ownId?: number): Promise<string> {
   const typed = value.trim();
-  if (typed && !/^\d{1,13}$/.test(typed)) throw new Error('A barcode can have up to 13 digits and no letters.');
+  if (typed && !isBarcode(typed)) throw new Error(BARCODE_RULE);
   for (;;) {
     const barcode = typed || `479${Array.from(getRandomBytes(10), (b) => b % 10).join('')}`;
-    const other = await tx.get<{ id: number; name: string; is_active: number }>(
-      'SELECT id, name, is_active FROM products WHERE barcode = ? AND id != ?', [barcode, ownId ?? 0],
+    const other = await tx.get<{ id: number; name: string; used: number }>(
+      'SELECT id, name, is_active = 1 OR (COALESCE(store_only, 0) = 1 AND deleted = 0) AS used FROM products WHERE barcode = ? AND id != ?', [barcode, ownId ?? 0],
     );
     if (!other) return barcode;
     if (!typed) continue;
-    if (other.is_active) throw new Error(`Barcode ${barcode} is already used by ${other.name}.`);
+    if (other.used) throw new Error(`Barcode ${barcode} is already used by ${other.name}.`);
     await tx.run('UPDATE products SET barcode = NULL WHERE id = ?', [other.id]);
     return barcode;
   }
 }
 
-function checkItem(
+export function checkItem(
   item: Pick<VariantInput, 'price' | 'cost' | 'wholesale_price' | 'min_stock_level' | 'stock'>, unit: string | null, label: string,
 ) {
   const numbers = [item.price, item.cost, item.wholesale_price, item.min_stock_level, item.stock];

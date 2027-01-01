@@ -5,11 +5,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatMoney } from '@/services/money';
 import { can } from '@/services/permissions';
 import { hasOtherSales, listCashiers, listSales, paymentLabel, type Devices } from '@/services/sales';
+import { PARTIAL_NOTE } from '@/services/salesLimit';
 import { useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Card, Choice, Field, Message, Row } from '@/ui/components';
 import { ShareTables } from '@/ui/ShareTables';
 import { space } from '@/ui/theme';
+import { LimitNotice } from '@/ui/LimitNotice';
 import { useLoad } from '@/ui/useLoad';
 import { usePeriod } from '@/ui/usePeriod';
 
@@ -34,7 +36,7 @@ export default function SalesScreen() {
   const table = async () => {
     const { rows, totals } = await listSales(db, user, { from, to, search, cashierId, devices }, 20_000);
     return [{
-      title: 'Bills',
+      title: 'Bills', note: user.salesLimit ? PARTIAL_NOTE : undefined,
       columns: [{ label: 'Bill', kind: 'text' as const }, { label: 'Date', kind: 'text' as const }, { label: 'Cashier', kind: 'text' as const }, { label: 'Customer', kind: 'text' as const },
         { label: 'Paid by', kind: 'text' as const }, { label: 'Refunded', kind: 'money' as const }, { label: 'Total', kind: 'money' as const }],
       rows: rows.map((s) => [s.invoice_number, s.sale_date, s.cashier, s.customer_name ?? '', paymentLabel(s.payment_method), s.refunded + Math.max(-s.total_amount, 0), Math.max(s.total_amount, 0)]),
@@ -63,6 +65,7 @@ export default function SalesScreen() {
         <View style={styles.header}>
           <Field label="Search bill number, customer or phone" value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize="none" />
           {picker}
+          <LimitNotice />
           {others ? <Choice label="Made on" value={devices} onChange={(value) => { setDevices(value); setLimit(PAGE); }} options={DEVICES} /> : null}
           {cashiers && cashiers.length > 1 ? (
             <Choice label="Cashier" value={cashier} onChange={setCashier} options={[{ value: '', label: 'Everyone' }, ...cashiers.map((c) => ({ value: String(c.id), label: c.name }))]} />

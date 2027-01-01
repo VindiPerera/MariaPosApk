@@ -18,7 +18,7 @@ export default function LabelsScreen() {
   const load = useCallback(async () => {
     const product = await getProduct(db, id);
     if (!product) throw new Error('This product no longer exists.');
-    if (!product.variants) return { name: product.name, items: [{ id, label: product.barcode, name: product.name, barcode: product.barcode, price: product.price }] };
+    if (!product.variants) return { name: product.name, items: [{ id, label: product.barcode, name: product.name, barcode: product.barcode, price: product.price, made: product.manufactured_date, expires: product.expire_date }] };
     return { name: product.name, items: product.variants.filter((v) => v.id && v.is_active).map((v) => {
       const label = v.path.map(([, value]) => value).join(' / ');
       return { id: v.id!, label: `${label}  •  ${v.barcode}`, name: `${product.name} ${label}`, barcode: v.barcode, price: v.price };

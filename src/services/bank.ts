@@ -5,6 +5,7 @@ import { logAction } from './audit';
 import { can, type Actor } from './permissions';
 import { isDay, toMoney } from './settlement';
 import { addTillEntryIn, requireShift } from './shifts';
+import { visible, type SalesLimit } from './salesLimit';
 import { localNow, utcNow } from './time';
 
 /** Same keys as the desktop and the cloud. The app only records what happened; it never talks to a bank. */
@@ -34,17 +35,18 @@ export interface AccountInput {
 }
 export interface Account extends Omit<AccountInput, 'is_active'> { id: number; uuid: string; is_active: number; is_system: number; balance: number }
 
-const ACCOUNT = `
+/** With a sales limit the balance leaves hidden bills out. It is only for showing: checks use the real one. */
+const accountSql = (limit?: SalesLimit | null) => `
   SELECT a.id, a.uuid, a.account_type, a.name, COALESCE(a.bank_name, '') AS bank_name, COALESCE(a.branch, '') AS branch,
     COALESCE(a.account_number, '') AS account_number, COALESCE(a.holder_name, '') AS holder_name, COALESCE(a.opening_balance, 0) AS opening_balance,
     COALESCE(a.notes, '') AS notes, a.is_active, a.is_system,
     ROUND(COALESCE(a.opening_balance, 0) + COALESCE((SELECT SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END)
-      FROM bank_entries WHERE account_id = a.id AND deleted = 0), 0), 2) AS balance
+      FROM ${visible(limit).entries} WHERE account_id = a.id AND deleted = 0), 0), 2) AS balance
   FROM bank_accounts a WHERE a.deleted = 0`;
 
-export const listAccounts = (db: Database, onlyActive = false) =>
-  db.all<Account>(`${ACCOUNT} ${onlyActive ? 'AND a.is_active = 1' : ''} ORDER BY a.is_system DESC, a.is_active DESC, a.name COLLATE NOCASE`);
-export const getAccount = (db: Pick<SqlDriver, 'get'>, id: number) => db.get<Account>(`${ACCOUNT} AND a.id = ?`, [id]);
+export const listAccounts = (db: Database, onlyActive = false, limit?: SalesLimit | null) =>
+  db.all<Account>(`${accountSql(limit)} ${onlyActive ? 'AND a.is_active = 1' : ''} ORDER BY a.is_system DESC, a.is_active DESC, a.name COLLATE NOCASE`);
+export const getAccount = (db: Pick<SqlDriver, 'get'>, id: number, limit?: SalesLimit | null) => db.get<Account>(`${accountSql(limit)} AND a.id = ?`, [id]);
 
 export async function saveAccount(db: Database, actor: Actor, input: AccountInput, id?: number): Promise<void> {
   requireBank(actor);
@@ -235,7 +237,8 @@ export interface PassbookRow {
 export interface Passbook { opening: number; money_in: number; money_out: number; closing: number; rows: PassbookRow[] }
 
 /** One account's entries for some days, newest first, each with the balance after it. */
-export async function getPassbook(db: Database, accountId: number, from: string, to: string, limit = 500): Promise<Passbook> {
+export async function getPassbook(db: Database, accountId: number, from: string, to: string, limit = 500, salesLimit?: SalesLimit | null): Promise<Passbook> {
+  const { entries } = visible(salesLimit);
   const signed = "CASE WHEN direction = 'credit' THEN amount ELSE -amount END";
   const params = [accountId, from, to];
   const [sums, rows] = await Promise.all([
@@ -243,14 +246,14 @@ export async function getPassbook(db: Database, accountId: number, from: string,
       `SELECT ROUND(COALESCE(a.opening_balance, 0) + COALESCE(SUM(CASE WHEN e.entry_date < ?2 THEN ${signed} END), 0), 2) AS opening,
          ROUND(COALESCE(SUM(CASE WHEN e.entry_date >= ?2 AND direction = 'credit' THEN amount END), 0), 2) AS money_in,
          ROUND(COALESCE(SUM(CASE WHEN e.entry_date >= ?2 AND direction = 'debit' THEN amount END), 0), 2) AS money_out
-       FROM bank_accounts a LEFT JOIN bank_entries e ON e.account_id = a.id AND e.deleted = 0 AND e.entry_date < date(?3, '+1 day') WHERE a.id = ?1`, params,
+       FROM bank_accounts a LEFT JOIN ${entries} e ON e.account_id = a.id AND e.deleted = 0 AND e.entry_date < date(?3, '+1 day') WHERE a.id = ?1`, params,
     ),
     db.all<PassbookRow>(
       `SELECT * FROM (
          SELECT e.id, e.entry_date, e.entry_type, e.direction, e.amount, COALESCE(e.reference, '') AS reference, COALESCE(e.description, '') AS description,
            e.source, COALESCE(u.username, e.cashier, '') AS user,
            ROUND((SELECT COALESCE(opening_balance, 0) FROM bank_accounts WHERE id = ?1) + SUM(${signed}) OVER (ORDER BY e.entry_date, e.id ROWS UNBOUNDED PRECEDING), 2) AS balance
-         FROM bank_entries e LEFT JOIN users u ON u.id = e.user_id WHERE e.account_id = ?1 AND e.deleted = 0 AND e.entry_date < date(?3, '+1 day'))
+         FROM ${entries} e LEFT JOIN users u ON u.id = e.user_id WHERE e.account_id = ?1 AND e.deleted = 0 AND e.entry_date < date(?3, '+1 day'))
        WHERE entry_date >= ?2 ORDER BY entry_date DESC, id DESC LIMIT ?4`, [...params, limit],
     ),
   ]);

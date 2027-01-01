@@ -5,8 +5,10 @@ import type { SqlDriver } from '@/db/types';
 import { logAction } from './audit';
 import { hashPassword, verifyPassword } from './passwords';
 import {
-  can, defaultPermissions, PERMISSION_KEYS, type Actor, type PermissionKey, type Permissions, type Role,
+  can, defaultPermissions, PAGES, PERMISSION_KEYS, toPages, type Actor, type PermissionKey, type Permissions, type Role,
 } from './permissions';
+import { sameLimit, toSalesLimit, type SalesLimit } from './salesLimit';
+import { getOpenShift } from './shifts';
 import { utcNow } from './time';
 
 export interface User {
@@ -16,6 +18,8 @@ export interface User {
   email: string | null;
   role: Role;
   is_active: number;
+  sales_view_mode: string | null;
+  sales_view_limit: number | null;
   last_login: string | null;
 }
 
@@ -25,11 +29,13 @@ export interface UserInput {
   email: string;
   role: Role;
   permissions: Permissions;
+  /** Left out: nothing is said about it. */
+  salesLimit?: SalesLimit | null;
   /** Required for a new user. Leave empty when editing to keep the current password. */
   password: string;
 }
 
-const COLUMNS = 'id, username, full_name, email, role, is_active, last_login';
+const COLUMNS = 'id, username, full_name, email, role, is_active, sales_view_mode, sales_view_limit, last_login';
 
 export const listUsers = (db: Database) =>
   db.all<User>(`SELECT ${COLUMNS} FROM users WHERE deleted = 0 ORDER BY is_active DESC, username COLLATE NOCASE`);
@@ -64,13 +70,16 @@ export async function login(db: Database, username: string, password: string): P
 }
 
 async function checkLogin(db: Database, username: string, password: string): Promise<Actor | null> {
-  const row = await db.get<{ id: number; username: string; password: string; role: Role }>(
-    `SELECT id, username, password, role FROM users
+  const row = await db.get<{ id: number; username: string; password: string; role: Role; mode: string | null; amount: number | null; pages: string | null }>(
+    `SELECT id, username, password, role, sales_view_mode AS mode, sales_view_limit AS amount, hidden_pages AS pages FROM users
      WHERE username = ? COLLATE NOCASE AND is_active = 1 AND deleted = 0`,
     [username.trim()],
   );
   if (!row || !(await verifyPassword(password, row.password))) return null;
-  return { id: row.id, username: row.username, role: row.role, permissions: await getPermissions(db, row.id, row.role) };
+  return {
+    id: row.id, username: row.username, role: row.role, permissions: await getPermissions(db, row.id, row.role), salesLimit: toSalesLimit(row.mode, row.amount),
+    hiddenPages: toPages(row.pages),
+  };
 }
 
 const MAX_WRONG = 5;
@@ -143,6 +152,29 @@ export async function setUpShop(
   });
 }
 
+const ADMIN2 = { username: 'admin2', password: 'admin2', salesLimit: { mode: 'daily', limit: 60_000 } as const };
+const ADMIN2_DONE = 'default_admin2_seeded';
+
+/**
+ * The desktop's second admin: sees the first bills of each day up to 60,000 and not the pages in PAGES. Made once for each
+ * database, so a shop that deletes or renames it does not get it back. A user who already has this name is left as is.
+ */
+export async function addAdmin2(db: Database): Promise<void> {
+  const isDone = (on: Pick<SqlDriver, 'get'>) => on.get('SELECT 1 AS found FROM app_settings WHERE key = ?', [ADMIN2_DONE]);
+  if (await isDone(db)) return;
+  const hash = await hashPassword(ADMIN2.password);
+  await db.write(async (tx) => {
+    if (await isDone(tx)) return;
+    if (!(await tx.get('SELECT 1 AS found FROM users WHERE username = ? COLLATE NOCASE', [ADMIN2.username]))) {
+      const id = await insertUser(tx, { username: ADMIN2.username, full_name: 'Admin 2', email: '', role: 'admin', permissions: defaultPermissions('admin') }, hash);
+      await saveLimit(tx, id, ADMIN2.salesLimit);
+      await tx.run('UPDATE users SET hidden_pages = ? WHERE id = ?', [PAGES.join(','), id]);
+      await logAction(tx, { id: null, username: 'MariaPoS' }, 'USER_ADD', { type: 'user', id, details: `${ADMIN2.username} (admin), made by the app` });
+    }
+    await tx.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, '1')", [ADMIN2_DONE]);
+  });
+}
+
 /** Adds a user, or updates one when `id` is given. */
 export async function saveUser(db: Database, actor: Actor, input: UserInput, id?: number): Promise<number> {
   requireManageUsers(actor);
@@ -157,6 +189,9 @@ export async function saveUser(db: Database, actor: Actor, input: UserInput, id?
     const extra = PERMISSION_KEYS.some((k) => input.permissions[k] && !actor.permissions[k]);
     if (extra) throw new Error('You can only give permissions that you have yourself.');
   }
+  const { salesLimit } = input;
+  if (salesLimit && !(salesLimit.limit > 0)) throw new Error('Enter the bill amount for the sales limit.');
+  if (salesLimit !== undefined && id === actor.id && !sameLimit(salesLimit, actor.salesLimit)) throw new Error('You cannot change your own sales limit.');
   const hash = input.password ? await hashPassword(input.password) : null;
   const data = { ...input, username, email, full_name: input.full_name.trim() };
 
@@ -168,6 +203,8 @@ export async function saveUser(db: Database, actor: Actor, input: UserInput, id?
 
     if (!id) {
       const newId = await insertUser(tx, data, hash!);
+      // Someone with a limit cannot make a user who sees more
+      await saveLimit(tx, newId, actor.salesLimit ?? salesLimit ?? null);
       await logAction(tx, actor, 'USER_ADD', { type: 'user', id: newId, details: `${username} (${data.role})` });
       return newId;
     }
@@ -179,6 +216,7 @@ export async function saveUser(db: Database, actor: Actor, input: UserInput, id?
     );
     if (hash) await tx.run('UPDATE users SET password = ? WHERE id = ?', [hash, id]);
     await savePermissions(tx, id, data.permissions);
+    if (salesLimit !== undefined && !actor.salesLimit) await saveLimit(tx, id, salesLimit);
     const details = `${username} (${data.role})${hash ? ', password reset' : ''}`;
     await logAction(tx, actor, 'USER_EDIT', { type: 'user', id, details });
     return id;
@@ -195,6 +233,57 @@ export async function setUserActive(db: Database, actor: Actor, id: number, acti
     await logAction(tx, actor, active ? 'USER_ENABLE' : 'USER_DISABLE', {
       type: 'user', id, details: user.username,
     });
+  });
+}
+
+/** What a person made or did. The audit log keeps its own name, so it is never moved. */
+async function recordColumns(tx: SqlDriver): Promise<{ table: string; column: string; stamped: boolean }[]> {
+  const tables = await tx.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'");
+  const found = [];
+  for (const { name: table } of tables) {
+    if (['users', 'user_permissions', 'audit_log'].includes(table)) continue;
+    const columns = (await tx.all<{ name: string }>(`PRAGMA table_info("${table}")`)).map((c) => c.name);
+    const links = (await tx.all<{ table: string; from: string }>(`PRAGMA foreign_key_list("${table}")`)).filter((f) => f.table === 'users').map((f) => f.from);
+    // Stock changes are sent to the cloud once. Marking them as new would only send them again.
+    const stamped = columns.includes('updated_at') && !['stock_history', 'stock_receipts'].includes(table);
+    for (const column of columns) {
+      if (links.includes(column) || column === 'user_id' || column.endsWith('_user_id')) found.push({ table, column, stamped });
+    }
+  }
+  return found;
+}
+
+/**
+ * Deletes a user for good. When the person has bills or other records, returns false and changes nothing:
+ * call it again with `moveTo`, the user who takes over all of them.
+ */
+export async function deleteUser(db: Database, actor: Actor, id: number, moveTo?: number): Promise<boolean> {
+  requireManageUsers(actor);
+  if (id === actor.id) throw new Error('You cannot delete your own account.');
+  return db.write(async (tx) => {
+    const user = await editableUser(tx, actor, id);
+    if (user.role === 'admin') await requireAnotherAdmin(tx, id);
+    const columns = await recordColumns(tx);
+    let details = user.username;
+    if (moveTo === undefined) {
+      for (const { table, column } of columns) {
+        if (await tx.get(`SELECT 1 AS found FROM "${table}" WHERE "${column}" = ? LIMIT 1`, [id])) return false;
+      }
+    } else {
+      const target = moveTo === id ? null : await tx.get<{ username: string }>('SELECT username FROM users WHERE id = ? AND deleted = 0', [moveTo]);
+      if (!target) throw new Error('Choose another user to take over the records.');
+      if ((await getOpenShift(tx, id)) && (await getOpenShift(tx, moveTo))) {
+        throw new Error(`${user.username} and ${target.username} both have an open shift. End one of them first.`);
+      }
+      for (const { table, column, stamped } of columns) {
+        await tx.run(`UPDATE "${table}" SET "${column}" = ?1${stamped ? ', updated_at = ?3' : ''} WHERE "${column}" = ?2`, stamped ? [moveTo, id, utcNow()] : [moveTo, id]);
+      }
+      details += `, records moved to ${target.username}`;
+    }
+    await tx.run('DELETE FROM user_permissions WHERE user_id = ?', [id]);
+    await tx.run('DELETE FROM users WHERE id = ?', [id]);
+    await logAction(tx, actor, 'USER_DELETE', { type: 'user', id, details });
+    return true;
   });
 }
 
@@ -218,6 +307,9 @@ async function insertUser(tx: SqlDriver, user: Omit<UserInput, 'password'>, hash
   return lastInsertRowId;
 }
 
+const saveLimit = (tx: SqlDriver, userId: number, limit: SalesLimit | null) =>
+  tx.run('UPDATE users SET sales_view_mode = ?, sales_view_limit = ? WHERE id = ?', [limit?.mode ?? 'all', limit?.limit ?? 0, userId]);
+
 async function savePermissions(tx: SqlDriver, userId: number, permissions: Permissions) {
   for (const key of PERMISSION_KEYS) {
     await tx.run(
@@ -228,17 +320,22 @@ async function savePermissions(tx: SqlDriver, userId: number, permissions: Permi
 }
 
 async function editableUser(tx: SqlDriver, actor: Actor, id: number) {
-  const user = await tx.get<{ username: string; role: Role }>(
-    'SELECT username, role FROM users WHERE id = ? AND deleted = 0', [id],
+  const user = await tx.get<{ username: string; role: Role; mode: string | null; amount: number | null }>(
+    'SELECT username, role, sales_view_mode AS mode, sales_view_limit AS amount FROM users WHERE id = ? AND deleted = 0', [id],
   );
   if (!user) throw new Error('This user no longer exists.');
   if (user.role === 'admin' && actor.role !== 'admin') throw new Error('Only an admin can change an admin account.');
+  // Otherwise a new password would be enough to sign in as someone who sees more
+  if (actor.salesLimit && id !== actor.id && !sameLimit(actor.salesLimit, toSalesLimit(user.mode, user.amount))) {
+    throw new Error('Only someone who sees all bills can change this account.');
+  }
   return user;
 }
 
 async function requireAnotherAdmin(tx: SqlDriver, id: number) {
+  // One who sees only some bills cannot give anyone full access again
   const other = await tx.get(
-    "SELECT 1 AS found FROM users WHERE role = 'admin' AND is_active = 1 AND deleted = 0 AND id != ? LIMIT 1", [id],
+    "SELECT 1 AS found FROM users WHERE role = 'admin' AND COALESCE(sales_view_mode, 'all') = 'all' AND is_active = 1 AND deleted = 0 AND id != ? LIMIT 1", [id],
   );
   if (!other) throw new Error('The shop needs at least one active admin.');
 }

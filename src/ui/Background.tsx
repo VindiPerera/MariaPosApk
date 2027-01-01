@@ -4,6 +4,7 @@ import { formatOrderNumber } from '@/services/kot';
 import { formatQuantity } from '@/services/numbers';
 import { kotHtml } from '@/services/receipt';
 import { useApp, useReady } from '@/stores/app';
+import { runScale } from '@/stores/scale';
 import { autoSync, useSync } from '@/stores/sync';
 import { runWaiterServer, useWaiterOrders } from '@/stores/waiterOrders';
 import { Body, Button, Message, useAction } from './components';
@@ -13,7 +14,7 @@ import { Sheet } from './Sheet';
 /** As often as the desktop. */
 const SYNC_EVERY = 60_000;
 
-/** Work that goes on whatever screen is open: cloud sync, and orders from waiters' phones. */
+/** Work that goes on whatever screen is open: cloud sync, orders from waiters' phones, and the scale. */
 export function Background() {
   const { db, settings, license } = useReady();
   const user = useApp((s) => s.user);
@@ -29,6 +30,8 @@ export function Background() {
 
   const serving = license.valid && settings.restaurant_mode === '1' && settings.table_management_enabled === '1' && settings.waiter_api_enabled === '1';
   useEffect(() => (serving ? runWaiterServer(db) : undefined), [db, serving]);
+  const weighing = license.valid && settings.scale_enabled === '1';
+  useEffect(() => (weighing ? runScale(Number(settings.scale_port), settings.scale_unit) : undefined), [weighing, settings.scale_port, settings.scale_unit]);
   return <NewTicket />;
 }
 

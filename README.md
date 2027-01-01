@@ -3,6 +3,16 @@
 Mobile version of the MariaPoS desktop app. Works offline. Covers the retail features of `maria-pos` branch
 `main` and the restaurant features of branch `maria-restaurant`, which each shop turns on in Settings.
 
+Branch `negombo` also has the billing of the desktop's `negombo` branch: its bill layout, weight tiles and buying by price, the
+calculator that adds amounts to the bill, a 2nd price per product, and adding products to a saved bill. And its
+Table Bill and Counter Bill (on the customer's bill but not in the saved sale; the Sales report and the shift show them on a
+line of their own), the limit on which bills a user can see (`src/services/salesLimit.ts`; lists and reports then say that bills
+are left out), the second admin `admin2` (`addAdmin2` in `src/services/users.ts`), deleting a user after moving their records,
+the Store (`src/services/store.ts`) and payroll with attendance from Excel or CSV and payslips (`src/services/payroll.ts`).
+Store and payroll stay on the phone, they are not synced.
+Also Rs. 20 for each item packed to take home (`PARCEL_FEE`), the category FAVOURITE first in billing, the manufactured date on
+barcode labels, an SMS after a credit payment, and a weighing scale on the Wi-Fi (`src/stores/scale.ts` and `modules/lan`).
+
 ## Release a version (Git Bash)
 
 Needs about 6 GB of free memory: close Chrome and spare VS Code windows first, and keep the PC from sleeping.

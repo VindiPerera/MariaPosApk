@@ -1,5 +1,5 @@
 import type { Database } from '@/db/database';
-import { addToCart, getPriceTiers, getSellable, lineSubtotal, newLineKey, type CartLine } from './cart';
+import { addToCart, billedPrice, getPriceTiers, getSellable, lineSubtotal, newLineKey, type CartLine } from './cart';
 import { listCategories } from './categories';
 import { sendKot, type KotTicket } from './kot';
 import { defaultPermissions, type Actor, type Role } from './permissions';
@@ -67,7 +67,7 @@ export function createWaiterServer(db: Database, hooks: WaiterHooks, now = Date.
     if (table && !match![2] && request.method === 'GET') {
       const lines = await loadTableLines(db, table.id);
       return { status: 200, body: { id: String(table.id), number: table.table_number, status: lines.length ? 'occupied' : 'free', items: lines.map((l) => ({
-        productId: l.product_id, name: l.product_name, quantity: l.quantity, unitPrice: l.unit_price, subtotal: lineSubtotal(l), isUnit: l.unit !== null,
+        productId: l.product_id, name: l.product_name, quantity: l.quantity, unitPrice: billedPrice(l), subtotal: lineSubtotal(l), isUnit: l.unit !== null,
         unitLabel: l.unit ?? '', kotSentQty: l.kot_sent_qty, isParcel: l.is_parcel,
       })) } };
     }
@@ -162,7 +162,7 @@ async function takeOrder(db: Database, hooks: WaiterHooks, table: { id: number; 
     table: { id: String(table.id), number: table.number, status: 'occupied' },
     order: {
       orderNumber: ticket!.order_number, kotNumber: ticket!.kot_number, subtotal: added.reduce((sum, l) => sum + lineSubtotal(l), 0),
-      items: added.map((l) => ({ name: l.product_name, quantity: l.quantity, unitPrice: l.unit_price, subtotal: lineSubtotal(l) })),
+      items: added.map((l) => ({ name: l.product_name, quantity: l.quantity, unitPrice: billedPrice(l), subtotal: lineSubtotal(l) })),
     },
     printed: false, rejected: [],
   } };

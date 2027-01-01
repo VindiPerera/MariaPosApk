@@ -33,11 +33,13 @@ private class Message(val firstLine: String, val headers: Map<String, String>, v
 class LanModule : Module() {
   private var server: ServerSocket? = null
   private var workers: ExecutorService? = null
+  private var scaleServer: ServerSocket? = null
+  private val scales: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
   private val waiting = ConcurrentHashMap<String, CompletableFuture<Pair<Int, String>>>()
 
   override fun definition() = ModuleDefinition {
     Name("Lan")
-    Events("onRequest")
+    Events("onRequest", "onScaleLine", "onScaleConnected")
 
     AsyncFunction("start") { port: Int -> start(port) }
     AsyncFunction("stop") { stop() }
@@ -50,7 +52,13 @@ class LanModule : Module() {
       send(host, port, method, path, authorization, body, timeoutMs)
     }
 
-    OnDestroy { stop() }
+    AsyncFunction("startScale") { port: Int -> startScale(port) }
+    AsyncFunction("stopScale") { stopScale() }
+
+    OnDestroy {
+      stop()
+      stopScale()
+    }
   }
 
   @Synchronized
@@ -94,6 +102,67 @@ class LanModule : Module() {
     workers = null
     waiting.clear()
     keepScreenOn(false)
+  }
+
+  /** The scale is the TCP client, as with the desktop app, and only sends. Nothing is ever sent back. */
+  @Synchronized
+  private fun startScale(port: Int) {
+    stopScale()
+    val socket = ServerSocket()
+    try {
+      socket.reuseAddress = true
+      socket.bind(InetSocketAddress(port))
+    } catch (e: IOException) {
+      socket.close()
+      throw LanException("Port $port is already in use on this phone.", e)
+    }
+    scaleServer = socket
+    thread(isDaemon = true, name = "scale-server") {
+      while (!socket.isClosed) {
+        val client = try {
+          socket.accept()
+        } catch (_: IOException) {
+          continue
+        }
+        if (scales.size >= MAX_SCALES) {
+          client.close()
+          continue
+        }
+        scales.add(client)
+        if (socket.isClosed) client.close()
+        sendEvent("onScaleConnected", mapOf("count" to scales.size))
+        thread(isDaemon = true, name = "scale") { client.use(::readScale) }
+      }
+    }
+  }
+
+  @Synchronized
+  private fun stopScale() {
+    scaleServer?.close()
+    scaleServer = null
+    scales.forEach { it.close() }
+  }
+
+  private fun readScale(client: Socket) {
+    try {
+      client.keepAlive = true
+      val input = BufferedInputStream(client.getInputStream())
+      val line = StringBuilder()
+      while (true) {
+        val c = input.read()
+        if (c < 0) break
+        // Scales end a line with CR, LF or both
+        if (c == '\r'.code || c == '\n'.code) {
+          if (line.isNotBlank()) sendEvent("onScaleLine", mapOf("line" to line.toString()))
+          line.setLength(0)
+        } else if (line.length < MAX_SCALE_LINE) line.append(c.toChar())
+      }
+    } catch (_: IOException) {
+      // The scale was turned off or this phone stopped listening
+    } finally {
+      scales.remove(client)
+      sendEvent("onScaleConnected", mapOf("count" to scales.size))
+    }
   }
 
   private fun keepScreenOn(on: Boolean) {
@@ -227,6 +296,8 @@ class LanModule : Module() {
   }
 
   private companion object {
+    const val MAX_SCALES = 4
+    const val MAX_SCALE_LINE = 256
     const val MAX_HEADERS = 16 * 1024
     const val MAX_REQUEST = 256 * 1024
     const val MAX_ANSWER = 16 * 1024 * 1024

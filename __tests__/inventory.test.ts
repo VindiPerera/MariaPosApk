@@ -57,7 +57,7 @@ test('editing keeps stock, logs the cost change and reprices stock on hand', asy
 test('barcodes are unique, but a deleted product gives its barcode back', async () => {
   const id = await saveProduct(db, admin, product({ barcode: '555' }));
   await expect(saveProduct(db, admin, product({ name: 'Dhal', barcode: '555' }))).rejects.toThrow('used by Rice');
-  await expect(saveProduct(db, admin, product({ barcode: 'abc' }))).rejects.toThrow('13 digits');
+  await expect(saveProduct(db, admin, product({ barcode: 'a b' }))).rejects.toThrow('30 letters');
   await deleteProduct(db, admin, id);
   await saveProduct(db, admin, product({ name: 'Dhal', barcode: '555' }));
   expect((await listProducts(db)).map((p) => p.name)).toEqual(['Dhal']);

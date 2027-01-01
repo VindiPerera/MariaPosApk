@@ -58,7 +58,7 @@ export function VariantsEditor({ variants, onChange, defaults }: {
           <Field label="Price" required value={variant.price} onChangeText={(price) => setVariant(i, { price })} keyboardType="decimal-pad" />
           <Field label="Cost" value={variant.cost} onChangeText={(cost) => setVariant(i, { cost })} keyboardType="decimal-pad" />
           <Field label="Wholesale price (optional)" value={variant.wholesale_price} onChangeText={(wholesale_price) => setVariant(i, { wholesale_price })} keyboardType="decimal-pad" />
-          <Field label="Barcode" hint="Leave empty to make one" value={variant.barcode} onChangeText={(barcode) => setVariant(i, { barcode })} keyboardType="number-pad" />
+          <Field label="Barcode" hint="Leave empty to make one" value={variant.barcode} onChangeText={(barcode) => setVariant(i, { barcode })} autoCapitalize="characters" autoCorrect={false} />
           <Button title="Scan barcode" variant="secondary" onPress={() => setScanFor(i)} />
           <Field label="Minimum stock" value={variant.min_stock_level} onChangeText={(min_stock_level) => setVariant(i, { min_stock_level })} keyboardType="decimal-pad" />
           {variant.id ? (

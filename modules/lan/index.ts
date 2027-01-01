@@ -10,6 +10,11 @@ interface LanNative {
   /** This phone's address on the Wi-Fi, or '' without one. */
   getAddress(): string;
   send(host: string, port: number, method: string, path: string, authorization: string, body: string, timeoutMs: number): Promise<{ status: number; body: string }>;
+  /** Lets a weighing scale on the same Wi-Fi connect. Every line it sends is an `onScaleLine` event. */
+  startScale(port: number): Promise<void>;
+  stopScale(): Promise<void>;
+  addListener(event: 'onScaleLine', listener: (event: { line: string }) => void): { remove(): void };
+  addListener(event: 'onScaleConnected', listener: (event: { count: number }) => void): { remove(): void };
   addListener(event: 'onRequest', listener: (request: LanRequest) => void): { remove(): void };
 }
 

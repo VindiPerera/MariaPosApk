@@ -62,7 +62,7 @@ test('a whole day in a new shop, only by tapping', async () => {
   await type('Repeat password', 'secret1');
   await tap('Finish setup', 2);
   await settle(1500);
-  expect(await one('SELECT COUNT(*) FROM users')).toBe(1);
+  expect(await one("SELECT COUNT(*) FROM users WHERE username != 'admin2'")).toBe(1);
   if (path() === '/login') {
     await type('Username', 'owner');
     await type('Password', 'wrong-one');
@@ -289,5 +289,62 @@ test('a discount with approval, an exchange, colors and automatic sign-out', asy
   expect(ask).toHaveBeenCalledWith('Signed out', expect.any(String));
   await settle(200);
   expect(path()).toBe('/login');
+  expect(problems).toEqual([]);
+});
+
+test('Negombo: a weight by price, the calculator, a 2nd price and more items on a saved bill', async () => {
+  db = await createTestDb();
+  phone.db = db;
+  await setUpShop(db, { shopName: 'Bakery', restaurant: false, currencySymbol: 'Rs.', currencyCode: 'LKR', username: 'owner', password: 'secret1' });
+  await startTrial(db);
+  const admin = { id: 1, username: 'owner', role: 'admin' as const, permissions: defaultPermissions('admin') };
+  const base = {
+    barcode: '', category_id: null, tax_class_id: null, hsn_sac_code: '', cost: 100, wholesale_price: 0, stock: 5, min_stock_level: 0, description: '',
+    discount_type: 'none' as const, discount_value: 0, is_unlimited: false, unit: null, expire_date: '', image_path: null, variants: null,
+  };
+  await saveProduct(db, admin, { ...base, name: 'Flour', price: 400, unit: 'KG' });
+  await saveProduct(db, admin, { ...base, name: 'Jam', price: 300, second: { price: 350, cost: 120, stock: 0, add: 2 } });
+  await startApp();
+  await type('Username', 'owner');
+  await type('Password', 'secret1');
+  await tap('Sign in');
+  await settle(200);
+  await go('/billing');
+  await type('Cash in the drawer', '0');
+  await tap('Start shift');
+
+  await tap('Flour');
+  await tap('250 g');
+  sees(/0\.25 KG = Rs\. 100\.00/);
+  await type(/Or type the price/, '500');
+  sees(/1\.25 KG = Rs\. 500\.00/);
+  await tap('OK');
+  await tap('Jam');
+  sees(/Which price/);
+  await tap(/350\.00/);
+  await tap('Calculator');
+  for (const key of ['5', '0', 'Times', '3']) await fireEvent.press(screen.getByLabelText(key));
+  await tap('Add to bill');
+  sees(/Added: Item 1/);
+  await tap('Close');
+  expect(useCart.getState().lines.map((l) => [l.product_name, l.quantity, l.unit_price])).toEqual([['Flour', 1.25, 400], ['Jam', 1, 350], ['Item 1', 1, 150]]);
+  await tap(/View bill/);
+  await tap(/^Pay /);
+  await tap('Finish sale', 2);
+  expect(path()).toBe('/billing/bill/1');
+
+  await tap('Add items to this bill');
+  expect(path()).toBe('/billing');
+  sees(/Adding to bill/);
+  await tap('Jam');
+  await tap(/300\.00 \(/);
+  await tap(/View bill/);
+  sees('New bill total');
+  sees('Rs. 1,300.00');
+  await tap(/^Pay /);
+  expect(screen.queryAllByText('Credit')).toHaveLength(0);
+  await tap('Save and finish', 2);
+  expect(await db.all('SELECT total_amount AS t FROM sales')).toEqual([{ t: 1300 }]);
+  expect(useCart.getState().bill).toBeNull();
   expect(problems).toEqual([]);
 });

@@ -20,7 +20,7 @@ export default function MoveMoneyScreen() {
   const [day, setDay] = useState(dayFromToday());
   const [reference, setReference] = useState('');
   const [description, setDescription] = useState('');
-  const { data, error: loadError } = useLoad(useCallback(() => listAccounts(db, true), [db]));
+  const { data, error: loadError } = useLoad(useCallback(() => listAccounts(db, true, user.salesLimit), [db, user.salesLimit]));
   const { busy, error, run } = useAction();
   const options = [{ value: 'till', label: 'Till (my drawer)' }, ...(data ?? []).map((a) => ({ value: String(a.id), label: `${a.name} (${formatMoney(a.balance, settings)})` }))];
   const usesTill = from === 'till' || to === 'till';

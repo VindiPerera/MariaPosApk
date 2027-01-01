@@ -4,23 +4,26 @@ import { listAccounts } from '@/services/bank';
 import { getChequeTotals, refreshCheques } from '@/services/cheques';
 import { formatMoney } from '@/services/money';
 import { toMoney } from '@/services/settlement';
-import { useReady } from '@/stores/app';
+import { useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Button, Card, Message, Row, Screen } from '@/ui/components';
+import { LimitNotice } from '@/ui/LimitNotice';
 import { useLoad } from '@/ui/useLoad';
 
 export default function BankScreen() {
   const { db, settings } = useReady();
+  const { salesLimit } = useUser();
   const { data, error } = useLoad(useCallback(async () => {
     await refreshCheques(db);
-    const [accounts, cheques] = await Promise.all([listAccounts(db), getChequeTotals(db)]);
+    const [accounts, cheques] = await Promise.all([listAccounts(db, false, salesLimit), getChequeTotals(db, salesLimit)]);
     return { accounts, cheques };
-  }, [db]), { live: true });
+  }, [db, salesLimit]), { live: true });
   const due = data?.cheques.reduce((sum, c) => sum + c.due, 0) ?? 0;
   const waiting = data?.cheques.reduce((sum, c) => sum + c.count, 0) ?? 0;
   return (
     <Screen>
       <Message text={error} />
+      <LimitNotice />
       {data ? <Card><AmountRow label="In all accounts" amount={toMoney(data.accounts.reduce((sum, a) => sum + a.balance, 0))} strong /></Card> : null}
       <Row icon="swap-horizontal-outline" title="Move money" subtitle="Between accounts, or from and to the till" onPress={() => router.push('/bank/move')} />
       <Row
