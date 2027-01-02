@@ -5,6 +5,7 @@ import { addToCart, getPriceTiers, getTotals, type CartLine, type Sellable } fro
 import { getBill } from '@/services/sales';
 import { formatQuantity, parseNumber, round6 } from '@/services/numbers';
 import { getRefund, getReturnable, REFUND_METHODS, returnItems, type RefundMethod } from '@/services/returns';
+import { sendWaitingSms } from '@/services/sms';
 import { useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, Toggle, useAction } from '@/ui/components';
@@ -32,6 +33,7 @@ function ReturnItems() {
   const { data: bill, error: loadError } = useLoad(load);
   const { busy, error, run } = useAction();
   const [exchange, setExchange] = useState(false);
+  const [wholesale, setWholesale] = useState(false);
   const [taken, setTaken] = useState<CartLine[]>([]);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Sellable | null>(null);
@@ -52,6 +54,7 @@ function ReturnItems() {
     }
     const done = await exchangeItems(db, user, settings, id, { quantities, reason, lines: taken, method, reference });
     router.replace(`/billing/bill/${done.saleId}`);
+    void sendWaitingSms(db).catch(() => undefined);
     const newBill = await getBill(db, done.saleId);
     if (newBill) void finishSale(newBill, settings);
   });
@@ -60,7 +63,7 @@ function ReturnItems() {
   const take = async (product: Sellable, quantity: number) => {
     // What comes back now can be given out again
     const back = lines.filter((l) => l.product_id === product.id).reduce((sum, l) => sum + l.quantity, 0);
-    setTaken(addToCart(taken, { ...product, stock: product.stock + back }, quantity, await getPriceTiers(db, product.id)));
+    setTaken(addToCart(taken, { ...product, stock: product.stock + back }, quantity, await getPriceTiers(db, product.id), { wholesale }));
   };
 
   return (
@@ -96,6 +99,7 @@ function ReturnItems() {
                 onPress={() => setTaken(taken.filter((x) => x.key !== l.key))}
               />
             ))}
+            <Toggle label="Wholesale prices for new items" value={wholesale} onChange={setWholesale} />
             <Button title="Add an item" variant="secondary" onPress={() => setPicking(true)} />
             <AmountRow label="New items" amount={total} />
             <AmountRow label="Returned items" amount={-refund.payOut} />

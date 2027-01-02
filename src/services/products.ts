@@ -121,6 +121,8 @@ export interface ProductInput {
   variants: VariantInput[] | null;
   /** Stock that sells at another price. null: all stock takes the main price. Left out: nothing is said about it. */
   second?: SecondPrice | null;
+  /** Goes on kitchen tickets. Left out: nothing is said about it. */
+  kot?: boolean;
   /** Also puts a new product on the Store's list. */
   inStore?: boolean;
 }
@@ -140,7 +142,7 @@ interface ProductRow {
   stock_quantity: number | null; min_stock_level: number | null; description: string | null;
   discount_type: DiscountType | null; discount_value: number | null; is_unlimited: number; product_type: string;
   unit: string | null; expire_date: string | null; manufactured_date: string | null; image_path: string | null; has_variants: number;
-  variant_options: string | null; variant_attributes: string | null; is_active: number; parent_id: number | null;
+  variant_options: string | null; variant_attributes: string | null; is_active: number; parent_id: number | null; kot_enabled: number | null;
 }
 
 export async function getProduct(db: Database, id: number): Promise<ProductInput | null> {
@@ -163,7 +165,7 @@ export async function getProduct(db: Database, id: number): Promise<ProductInput
     min_stock_level: row.min_stock_level ?? 0, description: row.description ?? '',
     discount_type: row.discount_type ?? 'none', discount_value: row.discount_value ?? 0,
     is_unlimited: !!row.is_unlimited, unit: row.product_type === 'unit' ? row.unit : null,
-    expire_date: row.expire_date ?? '', manufactured_date: row.manufactured_date ?? '', image_path: row.image_path, variants,
+    expire_date: row.expire_date ?? '', manufactured_date: row.manufactured_date ?? '', image_path: row.image_path, variants, kot: row.kot_enabled !== 0,
     ...(row.has_variants || row.is_unlimited || row.product_type === 'unit' ? {} : { second: await getSecondPrice(db, id) }),
   };
 }
@@ -222,6 +224,7 @@ export async function saveProduct(db: Database, actor: Actor, input: ProductInpu
       discount_value: input.discount_type === 'none' ? 0 : input.discount_value,
       product_type: input.unit ? 'unit' : 'normal',
       unit: input.unit,
+      ...(input.kot === undefined ? {} : { kot_enabled: input.kot ? 1 : 0 }),
     };
     const image = { image_path: input.image_path };
 

@@ -1,21 +1,22 @@
 import type { Database } from '@/db/database';
 import { addToCart, billedPrice, getPriceTiers, getSellable, lineSubtotal, newLineKey, type CartLine } from './cart';
 import { listCategories } from './categories';
-import { sendKot, type KotTicket } from './kot';
+import { nextOrderNumber, sendKot, unsentQuantity, type KotTicket } from './kot';
 import { defaultPermissions, type Actor, type Role } from './permissions';
 import { loadSettings } from './settings';
-import { listTables, loadTableLines } from './tableOrders';
+import { listTables, loadTableLines, writeTableOrder } from './tableOrders';
+import { WAITER_PAGE } from './waiterPage';
 
 /** The same port and addresses as the desktop, so a waiter's phone works with either one. */
 export const WAITER_PORT = 8765;
 const MAX_WRONG_PINS = 10;
 
 export interface WaiterRequest { method: string; path: string; authorization: string; body: string; from: string }
-export interface WaiterAnswer { status: number; body: unknown }
+export interface WaiterAnswer { status: number; body?: unknown; /** A page instead of data. */ html?: string }
 export interface WaiterHooks {
   /** Changes a table's order in turn with the cashier's own changes. */
   changeTable: (tableId: number, work: () => Promise<CartLine[]>) => Promise<void>;
-  onOrder: (ticket: KotTicket) => void;
+  onOrder: (tickets: KotTicket[]) => void;
 }
 
 const refuse = (status: number, error: string): WaiterAnswer => ({ status, body: { error } });
@@ -40,6 +41,10 @@ export function createWaiterServer(db: Database, hooks: WaiterHooks, now = Date.
   return async (request: WaiterRequest): Promise<WaiterAnswer> => {
     const path = request.path.split('?')[0];
     if (request.method === 'GET' && path === '/api/health') return { status: 200, body: { ok: true, name: 'MariaPoS' } };
+    // The page itself holds nothing of the shop. Everything it shows needs the PIN.
+    if (request.method === 'GET' && (path === '/' || path === '/index.html')) return { status: 200, html: WAITER_PAGE };
+    // Browsers also ask for an icon. That is not someone guessing the PIN.
+    if (!path.startsWith('/api/')) return refuse(404, 'Not found.');
     const settings = await loadSettings(db);
     if (settings.waiter_api_enabled !== '1' || !settings.waiter_api_pin) return refuse(503, 'Waiter phones are turned off on the main POS.');
     // Six digits could be guessed quickly without a limit. Counted per phone, so one with an old PIN does not stop the others.
@@ -127,7 +132,8 @@ async function takeOrder(db: Database, hooks: WaiterHooks, table: { id: number; 
   const host = await getHost(db);
   if (!host) return refuse(409, 'No shift is open on the main POS. Ask the cashier to start one.');
 
-  let ticket: KotTicket | null = null;
+  let tickets: KotTicket[] = [];
+  let orderNumber = 0;
   let added: CartLine[] = [];
   try {
     await hooks.changeTable(table.id, async () => {
@@ -149,19 +155,27 @@ async function takeOrder(db: Database, hooks: WaiterHooks, table: { id: number; 
         added = [...added, ...extra];
       }
       const fresh = new Set(added.map((l) => l.key));
-      const sent = await sendKot(db, host, [...saved, ...added], table, (l) => fresh.has(l.key));
-      ticket = sent.ticket;
+      const lines = [...saved, ...added];
+      if (!added.some((l) => unsentQuantity(l) > 0)) {
+        // Nothing for the kitchen, such as a bottle of water
+        const kept = lines.map((l) => (fresh.has(l.key) ? { ...l, kot_sent_qty: l.quantity } : l));
+        orderNumber = await db.write(async (tx) => { await writeTableOrder(tx, host, table.id, kept); return nextOrderNumber(tx); });
+        return kept;
+      }
+      const sent = await sendKot(db, host, lines, table, { only: (l) => fresh.has(l.key) });
+      tickets = sent.tickets;
+      orderNumber = tickets[0].order_number;
       return sent.lines;
     });
   } catch (error) {
     // Nothing was saved. The waiter sees why and can change the order.
     return refuse(422, error instanceof Error ? error.message : 'The order could not be saved.');
   }
-  hooks.onOrder(ticket!);
+  if (tickets.length) hooks.onOrder(tickets);
   return { status: 200, body: {
     table: { id: String(table.id), number: table.number, status: 'occupied' },
     order: {
-      orderNumber: ticket!.order_number, kotNumber: ticket!.kot_number, subtotal: added.reduce((sum, l) => sum + lineSubtotal(l), 0),
+      orderNumber, kotNumber: tickets[0]?.kot_number ?? null, subtotal: added.reduce((sum, l) => sum + lineSubtotal(l), 0),
       items: added.map((l) => ({ name: l.product_name, quantity: l.quantity, unitPrice: billedPrice(l), subtotal: lineSubtotal(l) })),
     },
     printed: false, rejected: [],

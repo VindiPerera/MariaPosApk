@@ -22,7 +22,7 @@ interface Form {
   price: string; cost: string; wholesale: string; stock: string; minStock: string;
   discountType: DiscountType; discount: string; unlimited: boolean; unit: string; expiry: string; made: string;
   image: string | null; variants: VariantForm[] | null;
-  hasSecond: boolean; price2: string; cost2: string; stock2: number; add2: string; inStore: boolean;
+  hasSecond: boolean; price2: string; cost2: string; stock2: number; add2: string; inStore: boolean; kot: boolean;
 }
 
 const show = (value: number) => (value ? String(value) : '');
@@ -33,7 +33,7 @@ const toForm = (p: ProductInput): Form => ({
   wholesale: show(p.wholesale_price), stock: show(p.stock), minStock: String(p.min_stock_level),
   discountType: p.discount_type, discount: show(p.discount_value), unlimited: p.is_unlimited, unit: p.unit ?? '',
   expiry: p.expire_date, made: p.manufactured_date ?? '', image: p.image_path,
-  hasSecond: !!p.second, price2: show(p.second?.price ?? 0), cost2: show(p.second?.cost ?? 0), stock2: p.second?.stock ?? 0, add2: '', inStore: false,
+  hasSecond: !!p.second, price2: show(p.second?.price ?? 0), cost2: show(p.second?.cost ?? 0), stock2: p.second?.stock ?? 0, add2: '', inStore: false, kot: p.kot !== false,
   variants: p.variants && p.variants.map((v) => ({
     id: v.id, path: v.path, barcode: v.barcode, price: show(v.price), cost: show(v.cost),
     wholesale_price: show(v.wholesale_price), min_stock_level: String(v.min_stock_level), stock: show(v.stock), is_active: v.is_active,
@@ -46,7 +46,7 @@ const toInput = (f: Form): ProductInput => ({
   wholesale_price: parseNumber(f.wholesale, 'Wholesale price'), stock: parseNumber(f.stock, 'Opening stock'),
   min_stock_level: parseNumber(f.minStock, 'Minimum stock'), discount_type: f.discountType,
   discount_value: parseNumber(f.discount, 'Discount'), is_unlimited: f.unlimited, unit: f.unit || null,
-  expire_date: f.expiry.trim(), manufactured_date: f.made.trim(), image_path: f.image, inStore: f.inStore,
+  expire_date: f.expiry.trim(), manufactured_date: f.made.trim(), image_path: f.image, inStore: f.inStore, kot: f.kot,
   ...(f.variants || f.unlimited || f.unit ? {} : {
     second: f.hasSecond
       ? { price: parseNumber(f.price2, '2nd selling price'), cost: parseNumber(f.cost2, '2nd cost'), stock: f.stock2, add: parseNumber(f.add2, '2nd quantity') } : null,
@@ -83,7 +83,7 @@ export default function ProductScreen() {
       setForm(product ? toForm(product) : {
         name: '', barcode: '', category: '', tax: '', hsn: '', description: '', price: '', cost: '', wholesale: '',
         stock: '', minStock: settings.default_min_stock, discountType: 'none', discount: '', unlimited: false, unit: '',
-        expiry: '', made: '', image: null, variants: null, hasSecond: false, price2: '', cost2: '', stock2: 0, add2: '', inStore: false,
+        expiry: '', made: '', image: null, variants: null, hasSecond: false, price2: '', cost2: '', stock2: 0, add2: '', inStore: false, kot: true,
       });
     };
     load().catch((e) => setLoadError(errorMessage(e)));
@@ -123,6 +123,7 @@ export default function ProductScreen() {
         {settings.variants_enabled === '1' || hadVariants ? (
           <Toggle label="This product has variants" value={!!form.variants} onChange={(on) => change({ variants: on ? [] : null })} />
         ) : null}
+        {settings.restaurant_mode === '1' ? <Toggle label="KOT product (goes on kitchen tickets)" value={form.kot} onChange={(kot) => change({ kot })} /> : null}
       </Card>
       <Card title={form.variants ? 'Values for new variants' : 'Price'}>
         <Field label="Selling price" required keyboardType="decimal-pad" {...text('price')} />

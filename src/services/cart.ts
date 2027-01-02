@@ -25,6 +25,8 @@ export interface CartLine {
   is_parcel: boolean;
   /** An amount typed on the calculator, without a product of its own. */
   custom?: boolean;
+  /** Never goes on a kitchen ticket. */
+  no_kot?: boolean;
 }
 
 /** A product as the billing screen needs it. */
@@ -42,13 +44,16 @@ export interface Sellable {
   discount_value: number;
   tax_class_id: number | null;
   tax_rate: number;
+  /** 0: the kitchen has nothing to do with it. */
+  kot_enabled: number;
 }
 
 const SELLABLE = `
   SELECT p.id, p.name, p.price, COALESCE(p.wholesale_price, 0) AS wholesale_price, COALESCE(p.stock_quantity, 0) AS stock,
     p.is_unlimited, CASE WHEN p.product_type = 'unit' THEN COALESCE(p.unit, '') END AS unit, p.image_path,
     COALESCE(p.has_variants, 0) AS has_variants, COALESCE(p.discount_type, 'none') AS discount_type,
-    COALESCE(p.discount_value, 0) AS discount_value, t.id AS tax_class_id, COALESCE(t.rate, 0) AS tax_rate
+    COALESCE(p.discount_value, 0) AS discount_value, t.id AS tax_class_id, COALESCE(t.rate, 0) AS tax_rate,
+    COALESCE(p.kot_enabled, 1) AS kot_enabled
   FROM products p LEFT JOIN tax_classes t ON t.deleted = 0
     AND t.id = COALESCE(p.tax_class_id, (SELECT id FROM tax_classes WHERE is_default = 1 AND deleted = 0 LIMIT 1))
   WHERE p.is_active = 1 AND p.deleted = 0`;
@@ -57,14 +62,23 @@ const SELLABLE = `
 export const FAVOURITE = 'FAVOURITE';
 const IS_FAVOURITE = `EXISTS (SELECT 1 FROM categories f WHERE f.id = p.category_id AND f.deleted = 0 AND TRIM(f.name) = '${FAVOURITE}' COLLATE NOCASE)`;
 
-/** Products for the billing screen. Variants are shown under their main product. */
-export function listSellable(db: Database, options: { search?: string; categoryId?: number | null; limit?: number } = {}) {
+export type StockFilter = 'all' | 'low' | 'out';
+/** From this quantity down, billing calls it low, as on the desktop. */
+const LOW_STOCK = 5;
+const STOCK_FILTERS: Record<StockFilter, string> = {
+  all: '', low: `AND q.is_unlimited = 0 AND q.stock_quantity > 0 AND q.stock_quantity <= ${LOW_STOCK}`, out: 'AND q.is_unlimited = 0 AND COALESCE(q.stock_quantity, 0) <= 0',
+};
+
+/** Products for the billing screen. Variants are shown under their main product, which is low when one of them is. */
+export function listSellable(db: Database, options: { search?: string; categoryId?: number | null; stock?: StockFilter; limit?: number } = {}) {
+  const stock = STOCK_FILTERS[options.stock ?? 'all'];
   const like = `%${(options.search ?? '').trim().replace(/[\\%_]/g, '\\$&')}%`;
   return db.all<Sellable>(
     `${SELLABLE} AND p.parent_id IS NULL AND (?1 IS NULL OR p.category_id = ?1)
        AND (p.name LIKE ?2 ESCAPE '\\' OR p.barcode LIKE ?2 ESCAPE '\\' OR EXISTS (
          SELECT 1 FROM products x WHERE x.parent_id = p.id AND x.deleted = 0 AND x.is_active = 1
            AND (x.name LIKE ?2 ESCAPE '\\' OR x.barcode LIKE ?2 ESCAPE '\\')))
+       ${stock && `AND EXISTS (SELECT 1 FROM products q WHERE q.deleted = 0 AND q.is_active = 1 AND COALESCE(q.has_variants, 0) = 0 AND (q.id = p.id OR q.parent_id = p.id) ${stock})`}
      ORDER BY ${IS_FAVOURITE} DESC, p.name COLLATE NOCASE, p.id LIMIT ?3`,
     [options.categoryId ?? null, like, options.limit ?? 60],
   );
@@ -188,6 +202,7 @@ export function addToCart(
         key: newLineKey(), product_id: product.id, product_name: product.name, quantity: part.quantity, unit_price: part.price,
         discount_type, discount_value, discount_amount: unitDiscount(part.price, discount_type, discount_value),
         unit: product.unit, tax_class_id: product.tax_class_id, tax_rate: product.tax_rate, kot_sent_qty: 0, is_parcel: isParcel,
+        ...(product.kot_enabled ? {} : { no_kot: true }),
       });
     }
   }
@@ -214,16 +229,25 @@ export function setLineDiscount(lines: CartLine[], key: number, type: DiscountTy
   });
 }
 
-export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
+/** `retail` is a counter sale in a restaurant: nothing goes to the kitchen and there is no charge. */
+export type OrderType = 'dine_in' | 'takeaway' | 'delivery' | 'retail';
 export interface Amount { type: 'pct' | 'flat'; value: number }
 export interface Charge extends Amount { kind: 'service' | 'delivery' | 'takeaway' }
 
 export const CHARGE_LABELS = { service: 'Service charge', delivery: 'Delivery charge', takeaway: 'Takeaway charge' };
 
-/** The one charge that belongs to this kind of order, if the restaurant uses it. Retail bills have none. */
-export function chargeFor(settings: Settings, orderType: OrderType | null): Charge | null {
-  if (settings.restaurant_mode !== '1' || !orderType) return null;
-  const kind = orderType === 'dine_in' ? 'service' : orderType;
+/** What someone changed about the charge of one bill. */
+export interface ChargeChoice { waiveCharge?: boolean; /** Used instead of the one in Settings. */ customCharge?: Amount | null }
+
+/** Which charge this kind of order can have. Retail bills have none. */
+export const chargeKind = (settings: Settings, orderType: OrderType | null): Charge['kind'] | null =>
+  (settings.restaurant_mode !== '1' || !orderType || orderType === 'retail' ? null : orderType === 'dine_in' ? 'service' : orderType);
+
+/** The one charge of a bill: the one chosen for it, or the one in Settings if the restaurant uses it. */
+export function chargeFor(settings: Settings, orderType: OrderType | null, choice: ChargeChoice = {}): Charge | null {
+  const kind = chargeKind(settings, orderType);
+  if (!kind || choice.waiveCharge) return null;
+  if (choice.customCharge) return choice.customCharge.value > 0 ? { ...choice.customCharge, kind } : null;
   const value = Number(settings[`${kind}_charge_value`]) || 0;
   if (settings[`${kind}_charge_enabled`] !== '1' || value <= 0) return null;
   return { kind, type: settings[`${kind}_charge_type`] === 'pct' ? 'pct' : 'flat', value };

@@ -184,6 +184,11 @@ export const testHtml = (settings: Settings): string => page(settings, [
   '<div class="c">If both edges are on the paper, the printer is ready.</div>',
 ].join(''), 'till');
 
+const KOT_TITLES: Record<KotTicket['section'], string> = {
+  '': 'KITCHEN ORDER TICKET', KITCHEN: 'KITCHEN ORDER TICKET', BUNS: 'BUNS - KOT', BEVERAGES: 'BEVERAGES - KOT',
+};
+const KOT_ORDER_TYPES: Record<KotTicket['order_type'], string> = { '': '', dine_in: 'DINE IN', takeaway: 'TAKEAWAY', delivery: 'DELIVERY', retail: 'RETAIL' };
+
 /** Quantities only, no prices. Lines to pack are listed apart from what is served at the table. */
 export function kotHtml(ticket: KotTicket, settings: Settings, options: { copy?: boolean } = {}): string {
   const e = escapeHtml;
@@ -192,7 +197,8 @@ export function kotHtml(ticket: KotTicket, settings: Settings, options: { copy?:
   const served = rows(false);
   const packed = rows(true);
   return page(settings, [
-    '<div class="c b big">KITCHEN ORDER TICKET</div>',
+    `<div class="c b big">${KOT_TITLES[ticket.section]}</div>`,
+    ticket.order_type ? `<div class="c b">${KOT_ORDER_TYPES[ticket.order_type]}</div>` : '',
     options.copy ? '<div class="c b">*** REPRINT ***</div>' : '',
     `<div class="c">${e(ticket.time)}<br>${e(ticket.cashier)}</div><hr>`,
     served && `<table>${served}</table><hr>`,

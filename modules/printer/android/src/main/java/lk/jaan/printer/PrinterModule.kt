@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
@@ -66,6 +67,10 @@ class PrinterModule : Module() {
 
     AsyncFunction("print") Coroutine { job: PrintJob ->
       withContext(Dispatchers.IO) { turn.withLock { print(job) } }
+    }
+
+    AsyncFunction("toPicture") Coroutine { pdf: String ->
+      withContext(Dispatchers.IO) { picture(pdf) }
     }
   }
 
@@ -163,7 +168,54 @@ class PrinterModule : Module() {
     return result
   }
 
+  /** All pages under each other, cut off below the last thing on them. */
+  private fun picture(path: String): String {
+    ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
+      PdfRenderer(file).use { pdf ->
+        if (pdf.pageCount > MAX_PICTURE_PAGES) throw PrinterException("This is too long for a picture. Share it as a PDF.")
+        val heights = (0 until pdf.pageCount).map { index -> pdf.openPage(index).use { ceil(it.height * PICTURE_WIDTH / it.width.toFloat()).toInt() } }
+        // Half the memory of a normal bitmap. A page is drawn on a normal one first, because Android asks for that.
+        val whole = Bitmap.createBitmap(PICTURE_WIDTH, heights.sum(), Bitmap.Config.RGB_565)
+        try {
+          val canvas = Canvas(whole)
+          canvas.drawColor(Color.WHITE)
+          var top = 0
+          var used = 1
+          for (index in heights.indices) {
+            val height = heights[index]
+            val bitmap = Bitmap.createBitmap(PICTURE_WIDTH, height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            pdf.openPage(index).use { it.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+            canvas.drawBitmap(bitmap, 0f, top.toFloat(), null)
+            val row = IntArray(PICTURE_WIDTH)
+            for (y in height - 1 downTo 0) {
+              bitmap.getPixels(row, 0, PICTURE_WIDTH, 0, y, PICTURE_WIDTH, 1)
+              if (row.any { it != Color.WHITE }) {
+                used = top + y + 1
+                break
+              }
+            }
+            bitmap.recycle()
+            top += height
+          }
+          val end = minOf(used + PICTURE_EDGE, whole.height)
+          val cut = if (end < whole.height) Bitmap.createBitmap(whole, 0, 0, PICTURE_WIDTH, end) else whole
+          val target = File(path.removeSuffix(".pdf") + ".png")
+          target.outputStream().use { cut.compress(Bitmap.CompressFormat.PNG, 100, it) }
+          if (cut !== whole) cut.recycle()
+          return target.path
+        } finally {
+          whole.recycle()
+        }
+      }
+    }
+  }
+
   private companion object {
+    const val PICTURE_WIDTH = 1240
+    const val PICTURE_EDGE = 60
+    const val MAX_PICTURE_PAGES = 10
+
     /** The standard Bluetooth serial port. */
     val SERIAL: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
   }

@@ -12,6 +12,12 @@ the Store (`src/services/store.ts`) and payroll with attendance from Excel or CS
 Store and payroll stay on the phone, they are not synced.
 Also Rs. 20 for each item packed to take home (`PARCEL_FEE`), the category FAVOURITE first in billing, the manufactured date on
 barcode labels, an SMS after a credit payment, and a weighing scale on the Wi-Fi (`src/stores/scale.ts` and `modules/lan`).
+And bills on hold (`src/services/heldOrders.ts`), retail bills in a restaurant, wholesale prices everywhere, another service or
+delivery charge for one bill, products that never go to the kitchen, separate kitchen tickets and printers for buns, beverages
+and kitchen (`KOT_SECTIONS` in `src/services/kot.ts`), receiving into the Store or the shop, and Excel and picture export.
+SMS can go through the shop's own SMSLenz account with its own texts, and is sent again later when it fails
+(`src/services/sms.ts`, `smsMessages.ts`). The key is typed in Settings; never put it in the code.
+Waiters can also use the browser of any phone on the shop's Wi-Fi: the waiter server sends the page in `src/services/waiterPage.ts`.
 
 ## Release a version (Git Bash)
 

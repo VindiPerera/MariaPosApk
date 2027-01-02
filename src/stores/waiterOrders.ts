@@ -6,6 +6,9 @@ import { Lan } from '../../modules/lan';
 import { errorMessage } from './app';
 import { useCart } from './cart';
 
+const JSON_TYPE = 'application/json; charset=utf-8';
+const HTML_TYPE = 'text/html; charset=utf-8';
+
 interface WaiterOrdersStore {
   running: boolean;
   error: string;
@@ -32,12 +35,12 @@ export function runWaiterServer(db: Database): () => void {
   let stopped = false;
   const answer = createWaiterServer(db, {
     changeTable: useCart.getState().changeTable,
-    onOrder: (ticket) => set((s) => ({ tickets: [...s.tickets, ticket] })),
+    onOrder: (tickets) => set((s) => ({ tickets: [...s.tickets, ...tickets] })),
   });
   const listener = lan.addListener('onRequest', (request) => {
     answer(request).then(
-      ({ status, body }) => lan.respond(request.id, status, JSON.stringify(body)),
-      () => lan.respond(request.id, 500, JSON.stringify({ error: 'The main POS had a problem. Try again.' })),
+      (a) => (a.html === undefined ? lan.respond(request.id, a.status, JSON.stringify(a.body), JSON_TYPE) : lan.respond(request.id, a.status, a.html, HTML_TYPE)),
+      () => lan.respond(request.id, 500, JSON.stringify({ error: 'The main POS had a problem. Try again.' }), JSON_TYPE),
     );
   });
   lan.start(WAITER_PORT).then(

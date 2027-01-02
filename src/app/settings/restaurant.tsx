@@ -1,4 +1,9 @@
+import { useCallback } from 'react';
+import { listCategories } from '@/services/categories';
+import { KOT_SECTIONS, readSections, splitsTickets } from '@/services/kot';
+import { useReady } from '@/stores/app';
 import { Body, Button, Card, Choice, Field, Message, Screen, Toggle } from '@/ui/components';
+import { useLoad } from '@/ui/useLoad';
 import { useSettingsForm } from '@/ui/useSettingsForm';
 
 const CHARGES = [
@@ -10,12 +15,15 @@ const CHARGE_KEYS = CHARGES.flatMap(({ key }) => [
   `${key}_charge_enabled`, `${key}_charge_type`, `${key}_charge_value`,
 ] as const);
 const KEYS = [
-  'restaurant_mode', 'table_management_enabled', 'restaurant_table_count', 'kot_enabled', 'kot_print_separately',
+  'restaurant_mode', 'table_management_enabled', 'restaurant_table_count', 'kot_enabled', 'kot_print_separately', 'kot_category_sections',
   ...CHARGE_KEYS,
 ] as const;
 
 export default function RestaurantSettings() {
   const { values, set, bind, save, busy, error } = useSettingsForm(KEYS);
+  const { db } = useReady();
+  const { data: categories } = useLoad(useCallback(() => listCategories(db), [db]));
+  const sections = readSections(values.kot_category_sections);
   const toggle = (key: (typeof KEYS)[number]) => ({
     value: values[key] === '1', onChange: (on: boolean) => set(key, on ? '1' : '0'),
   });
@@ -52,6 +60,21 @@ export default function RestaurantSettings() {
               }}
             />
           </Card>
+          {kot !== 'none' && categories?.length ? (
+            <Card title="Separate tickets">
+              <Body>
+                {splitsTickets(sections) ? 'Buns, Beverages and Kitchen each get their own ticket, with the same order number.' : 'Everything is on one ticket. Give a category to Buns or Beverages to get separate ones.'}
+                {kot === 'separate' ? ' Choose their printers in Settings, Receipt printing.' : ''}
+              </Body>
+              {categories.map((c) => (
+                <Choice
+                  key={c.id} label={c.name} value={sections[c.id] ?? 'KITCHEN'} options={KOT_SECTIONS}
+                  onChange={(section) => set('kot_category_sections', JSON.stringify(Object.fromEntries(
+                    categories.map((x) => [x.id, x.id === c.id ? section : sections[x.id] ?? 'KITCHEN']))))}
+                />
+              ))}
+            </Card>
+          ) : null}
           {CHARGES.map(({ key, title }) => (
             <Card key={key}>
               <Toggle label={title} {...toggle(`${key}_charge_enabled`)} />

@@ -140,10 +140,10 @@ test('a table order: saved, sent to the kitchen in rounds, billed, freed', async
   expect((await listTables(db))[0]).toMatchObject({ items: 1, amount: 400 });
 
   const first = await sendKot(db, admin, await loadTableLines(db, table.id), table);
-  expect(first.ticket).toMatchObject({ order_number: 1, kot_number: 1, table_number: 1, items: [{ quantity: 2 }] });
+  expect(first.tickets[0]).toMatchObject({ order_number: 1, kot_number: 1, table_number: 1, items: [{ quantity: 2 }] });
   await expect(sendKot(db, admin, first.lines, table)).rejects.toThrow('already');
   const second = await sendKot(db, admin, await add(first.lines, rice), table);
-  expect(second.ticket).toMatchObject({ order_number: 2, items: [{ quantity: 1 }] });
+  expect(second.tickets[0]).toMatchObject({ order_number: 2, items: [{ quantity: 1 }] });
   expect(await loadTableLines(db, table.id)).toMatchObject([{ quantity: 3, kot_sent_qty: 3 }]);
 
   const lines = await loadTableLines(db, table.id);
@@ -197,7 +197,7 @@ test('printed bills and tickets are escaped and complete', async () => {
   });
   expect(provisional.total).toBe(440);
   expect(billHtml(provisional, { ...settings, bill_language: 'si' })).toContain('මුළු එකතුව');
-  const { ticket } = await sendKot(db, admin, lines.map((l) => ({ ...l, is_parcel: true })), null);
+  const { tickets: [ticket] } = await sendKot(db, admin, lines.map((l) => ({ ...l, is_parcel: true })), null);
   expect(kotHtml(ticket, settings)).toContain('ORDER #01');
   // Only a table's ticket has a part to pack; a takeaway order is packed anyway
   expect(kotHtml(ticket, settings)).not.toContain('PACK');

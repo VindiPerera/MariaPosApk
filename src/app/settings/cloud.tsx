@@ -22,7 +22,7 @@ export default function CloudSettings() {
     `Everything on this phone goes to ${changed!.to}, and its data comes here. Only continue if both belong to the same shop.`,
     'Continue', () => void run(async () => { await acceptAccount(db); reload(); await syncNow(); }));
 
-  if (!licensed) return <Screen><Message kind="info" text="Cloud sync and SMS need an active license. Sign in under Settings, License." /></Screen>;
+  if (!licensed) return <Screen><Message kind="info" text="Cloud sync needs an active license. Sign in under Settings, License." /></Screen>;
   return (
     <Screen>
       <Card title="Cloud sync">
@@ -49,19 +49,6 @@ export default function CloudSettings() {
           })}
         </Card>
       ) : null}
-      <Card title="SMS">
-        <Body>
-          {settings.sms_enabled === '1'
-            ? `${settings.sms_credits_remaining} SMS left. A customer with a phone number on the bill gets the bill by SMS when it syncs.`
-            : 'SMS is not turned on for this shop. Ask your MariaPoS provider.'}
-        </Body>
-        {settings.sms_enabled === '1' ? (
-          <Toggle
-            label="Also send an SMS when a customer pays on credit" value={settings.sms_credit_payment_enabled === '1'}
-            onChange={(on) => void run(async () => { await saveSettings(db, user, { sms_credit_payment_enabled: on ? '1' : '0' }); await reloadApp(); })}
-          />
-        ) : null}
-      </Card>
     </Screen>
   );
 }

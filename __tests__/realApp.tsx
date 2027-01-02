@@ -42,7 +42,13 @@ export async function startApp() {
   await settle(200);
 }
 /** Lets loading finish. */
-export const settle = (ms = 40) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+const wait = (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+const blank = () => !screen.container.queryAll((node) => String(node.type) === 'Text').length;
+/** Waits, and on a slow computer also until the router has left a page that is not allowed: the screen is blank until then. */
+export async function settle(ms = 40) {
+  await wait(ms);
+  for (const end = Date.now() + 15000; blank() && Date.now() < end;) await wait(40);
+}
 export const path = () => (screen as unknown as { getPathname: () => string }).getPathname();
 
 /** Error texts that a person would see now. */

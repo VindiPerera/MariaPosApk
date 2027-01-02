@@ -39,7 +39,7 @@ beforeEach(async () => {
   let queue: Promise<unknown> = Promise.resolve();
   const server = createWaiterServer(db, {
     changeTable: (_id, work) => { const job = queue.then(work); queue = job.catch(() => undefined); return job.then(() => undefined); },
-    onOrder: (t) => tickets.push(t),
+    onOrder: (t) => { tickets.push(...t); },
   }, () => time);
   connect = (pin = '123456', from = 'a') => createWaiterClient(async (to, method, path, body) => {
     const answer = await server({ method, path, body, authorization: `Bearer ${to.pin}`, from });

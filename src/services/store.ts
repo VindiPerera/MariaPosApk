@@ -80,6 +80,14 @@ export async function addToStore(db: Database, actor: Actor, id: number): Promis
   });
 }
 
+/** Adds goods to the Store, and puts the product on its list. The cost becomes the average of everything in it. */
+export async function addToStoreStock(tx: SqlDriver, actor: Actor, id: number, goods: { quantity: number; cost: number; reference: string; reason?: string }): Promise<void> {
+  const old = (await stored(tx, id)) ?? { quantity: 0, cost: 0 };
+  const total = old.quantity + goods.quantity;
+  await write(tx, id, total, round6((old.quantity * old.cost + goods.quantity * goods.cost) / total));
+  await record(tx, actor, { id, quantity: goods.quantity, type: 'receive', cost: goods.cost, reference: goods.reference, reason: goods.reason });
+}
+
 /** New goods come into the Store. The cost becomes the average of everything in it. */
 export async function receiveIntoStore(db: Database, actor: Actor, id: number, input: { quantity: number; cost: number; reference: string }): Promise<void> {
   requireInventory(actor);
@@ -89,9 +97,7 @@ export async function receiveIntoStore(db: Database, actor: Actor, id: number, i
   await db.write(async (tx) => {
     const item = await requireStored(tx, id);
     await requireWholeQuantity(tx, id, quantity);
-    const total = item.quantity + quantity;
-    await write(tx, id, total, round6((item.quantity * item.cost + quantity * cost) / total));
-    await record(tx, actor, { id, quantity, type: 'receive', cost, reference: input.reference.trim() });
+    await addToStoreStock(tx, actor, id, { quantity, cost, reference: input.reference.trim() });
     await logAction(tx, actor, 'STORE_RECEIVE', { type: 'product', id, details: `${formatQuantity(quantity)} x ${item.name}` });
   });
 }
@@ -213,7 +219,7 @@ const MOVES: Record<string, string> = { receive: 'Received', transfer_out: 'Tran
 export async function getStoreReport(db: Database, from: string, to: string): Promise<Table[]> {
   const rows = await db.all<{ at: string; name: string; type: string; quantity: number; cost: number; note: string; by: string }>(
     `SELECT h.created_at AS at, p.name, h.change_type AS type, h.quantity_change AS quantity, COALESCE(h.unit_cost, 0) AS cost,
-       COALESCE(NULLIF(h.reference, ''), h.reason, '') AS note, ${BY} AS by
+       TRIM(COALESCE(h.reference, '') || '  ' || COALESCE(h.reason, '')) AS note, ${BY} AS by
      FROM warehouse_history h JOIN products p ON p.id = h.product_id LEFT JOIN users u ON u.id = h.user_id
      WHERE ${during('h.created_at')} ORDER BY h.id DESC`, [from, to]);
   const total = (type: string) => round6(rows.reduce((sum, r) => sum + (r.type === type ? r.quantity : 0), 0));

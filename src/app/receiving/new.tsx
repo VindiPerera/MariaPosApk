@@ -9,7 +9,7 @@ import { useReady, useUser } from '@/stores/app';
 import { useDelivery } from '@/stores/delivery';
 import { AmountRow } from '@/ui/AmountRow';
 import { BarcodeScanner } from '@/ui/BarcodeScanner';
-import { Button, Card, Field, Message, Row, Screen, useAction } from '@/ui/components';
+import { Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
 import { confirm } from '@/ui/confirm';
 import { dayFromToday } from '@/ui/dates';
 import { Sheet } from '@/ui/Sheet';
@@ -19,7 +19,7 @@ import { useLoad } from '@/ui/useLoad';
 export default function ReceiveScreen() {
   const { db, settings } = useReady();
   const user = useUser();
-  const { supplier, lines, set, reset } = useDelivery();
+  const { supplier, lines, location, set, reset } = useDelivery();
   const [supplierSearch, setSupplierSearch] = useState('');
   const [search, setSearch] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -40,7 +40,7 @@ export default function ReceiveScreen() {
   const save = () => run(async () => {
     if (!supplier) throw new Error('Choose a supplier.');
     const id = await receiveStock(db, user, {
-      supplierId: supplier.id, lines, receivedOn: date.trim(), reference, notes, payment: toPayment(payment),
+      supplierId: supplier.id, lines, receivedOn: date.trim(), reference, notes, payment: toPayment(payment), location,
     });
     reset();
     router.replace(`/receiving/${id}`);
@@ -58,6 +58,13 @@ export default function ReceiveScreen() {
           <Button title="Add supplier" variant="secondary" onPress={() => router.push('/suppliers/edit/new')} />
         </Card>
       )}
+      <Card title="Receive into">
+        <Choice label="Receive into" value={location} options={[{ value: 'warehouse', label: 'Store' }, { value: 'shop', label: 'Shop (direct)' }]} onChange={(value) => set({ location: value })} />
+        <Message
+          kind="info" text={location === 'shop' ? 'The goods can be sold at once.'
+            : 'The goods can be sold after you transfer them from the Store to the shop. Until then the shop’s stock and selling price stay the same.'}
+        />
+      </Card>
       <Card title="Add products">
         <Field label="Search name or barcode" value={search} onChangeText={setSearch} autoCorrect={false} />
         <Button title="Scan barcode" variant="secondary" onPress={() => setScanning(true)} />

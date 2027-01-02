@@ -1,5 +1,6 @@
 import type { SqlDriver } from '@/db/types';
 import { getShiftSummary } from '../shifts';
+import { hasOwnSms } from '../smsMessages';
 
 export type Row = Record<string, unknown>;
 export type Payload = Record<string, unknown>;
@@ -24,7 +25,8 @@ const SALES = `
      FROM sale_items i JOIN products p ON p.id = i.product_id WHERE i.sale_id = s.id) AS cost_amount,
     (SELECT GROUP_CONCAT(printf('%g x %s  %.2f', i.quantity, i.product_name, i.subtotal), char(10)) FROM sale_items i WHERE i.sale_id = s.id) AS items_summary,
     COALESCE(s.tax_amount, 0) AS tax_amount, s.customer_name, s.customer_phone, COALESCE(s.discount_amount, 0) AS discount_amount,
-    s.sale_date < datetime('now', 'localtime', '-1 day') AS is_old
+    s.sale_date < datetime('now', 'localtime', '-1 day') OR EXISTS (SELECT 1 FROM sms_log WHERE ref = 'bill:' || s.invoice_number)
+      OR EXISTS (SELECT 1 FROM sms_pending WHERE ref = 'bill:' || s.invoice_number) AS no_sms
   FROM sales s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN credit_bills b ON b.sale_id = s.id AND b.deleted = 0
   WHERE s.deleted = 0 AND (s.updated_at >= ?1 OR b.updated_at >= ?1)
   UNION ALL
@@ -55,7 +57,7 @@ const PRODUCTS = `
     ROUND(COALESCE(p.stock_quantity, 0)
       - (SELECT COALESCE(SUM(h.quantity_change), 0) FROM stock_history h
          WHERE h.product_id = p.id AND h.deleted = 0 AND h.change_type != 'addition' AND h.updated_at >= ?1)
-      - (SELECT COALESCE(SUM(r.quantity), 0) FROM stock_receipts r WHERE r.product_id = p.id AND r.deleted = 0 AND r.updated_at >= ?1), 6) AS stock_quantity,
+      - (SELECT COALESCE(SUM(r.quantity), 0) FROM stock_receipts r WHERE r.product_id = p.id AND r.deleted = 0 AND COALESCE(r.location, 'shop') = 'shop' AND r.updated_at >= ?1), 6) AS stock_quantity,
     COALESCE(p.min_stock_level, 0) AS min_stock_level, COALESCE(p.discount_type, 'none') AS discount_type, COALESCE(p.discount_value, 0) AS discount_value,
     p.is_unlimited, p.product_type, p.unit, NULLIF(p.expire_date, '') AS expire_date, p.is_active, p.deleted, p.updated_at,
     t.uuid AS tax_class_uuid, p.hsn_sac_code, COALESCE(p.has_variants, 0) AS has_variants, p.parent_uuid, p.variant_options, p.variant_attributes, p.variant_label
@@ -131,10 +133,11 @@ export async function buildRounds(tx: Pick<SqlDriver, 'get' | 'all'>, since: str
       rows = rows.map((p) => ({ ...p, variant_options: parseJson(p.variant_options), variant_attributes: parseJson(p.variant_attributes) }));
     }
     if (key === 'sales') {
-      rows = rows.map(({ is_old, ...sale }) => {
-        if (!is_old || !sale.customer_phone) return sale;
-        // The cloud texts the bill when a new sale has a phone number. Nobody wants that for an old bill, so
-        // its number follows once the cloud already has the sale.
+      const quiet = await sendsOwnSms(tx);
+      rows = rows.map(({ no_sms, ...sale }) => {
+        if (!(no_sms || quiet) || !sale.customer_phone) return sale;
+        // The cloud texts the bill when a new sale has a phone number. Nobody wants that for an old bill, or one that
+        // this phone texts itself, so its number follows once the cloud already has the sale.
         late.push(sale);
         return { ...sale, customer_phone: null };
       });
@@ -181,10 +184,18 @@ export async function buildRounds(tx: Pick<SqlDriver, 'get' | 'all'>, since: str
   return rounds;
 }
 
+/** The shop texts bills with its own account, or wants no bill SMS at all. */
+async function sendsOwnSms(tx: Pick<SqlDriver, 'all'>): Promise<boolean> {
+  const rows = await tx.all<{ key: string; value: string }>("SELECT key, value FROM app_settings WHERE key IN ('sms_api_user_id', 'sms_api_key', 'sms_bill_enabled')");
+  const value = (key: string) => rows.find((r) => r.key === key)?.value ?? '';
+  return value('sms_bill_enabled') === '0' || hasOwnSms({ sms_api_user_id: value('sms_api_user_id'), sms_api_key: value('sms_api_key') });
+}
+
+/** Without deliveries into the Store: like the rest of the Store they stay on this phone, and only a transfer changes the shop's stock. */
 async function getDeliveries(tx: Pick<SqlDriver, 'get' | 'all'>, since: string): Promise<Row[]> {
   const batches = await tx.all<{ batch_id: string; supplier_uuid: string }>(
     `SELECT DISTINCT r.batch_id, s.uuid AS supplier_uuid FROM stock_receipts r JOIN suppliers s ON s.id = r.supplier_id
-     WHERE r.batch_id IS NOT NULL AND r.updated_at >= ?`, [since],
+     WHERE r.batch_id IS NOT NULL AND COALESCE(r.location, 'shop') = 'shop' AND r.updated_at >= ?`, [since],
   );
   const sessions: Row[] = [];
   for (const { batch_id, supplier_uuid } of batches) {

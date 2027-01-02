@@ -6,6 +6,8 @@ import { findPromo, getPoints, pointsValue } from '@/services/loyalty';
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { addToBill, checkout, getBill, PAYMENT_LABELS, SPLIT_METHODS, type Payment, type PaymentMethod, type SplitMethod } from '@/services/sales';
+import { sendWaitingSms } from '@/services/sms';
+import { hasOwnSms } from '@/services/smsMessages';
 import { useReady, useUser } from '@/stores/app';
 import { useCart } from '@/stores/cart';
 import { syncSoon } from '@/stores/sync';
@@ -49,7 +51,7 @@ export default function PayScreen() {
 
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
   const { bill } = cart;
-  const charge = cart.waiveCharge || bill ? null : chargeFor(settings, orderType);
+  const charge = bill ? null : chargeFor(settings, orderType, cart);
   const totals = getTotals(cart.lines, settings, cart.billDiscount, charge, { promo, points: pointsValue(usedPoints, settings), extras: cart.extras });
   const paid = method === 'split_payment' ? SPLIT_METHODS.reduce((sum, m) => sum + soFar(split[m]), 0) : soFar(received);
   const difference = paid - totals.total;
@@ -80,6 +82,7 @@ export default function PayScreen() {
       return id;
     });
     syncSoon();
+    void sendWaitingSms(db).catch(() => undefined);
     router.dismissTo('/billing');
     router.push(`/billing/bill/${saleId}`);
     const saved = await getBill(db, saleId);
@@ -123,7 +126,7 @@ export default function PayScreen() {
         {found?.filter((c) => c.name !== customer.name || (c.phone ?? '') !== customer.phone).map((c) => (
           <Row key={c.id} icon="person-outline" title={c.name} subtitle={c.phone ?? ''} onPress={() => cart.set({ customer: { name: c.name, phone: c.phone ?? '' } })} />
         ))}
-        {settings.sms_enabled === '1' && license.kind === 'license' && customer.phone.trim() ? (
+        {!customer.phone.trim() || settings.sms_bill_enabled !== '1' ? null : hasOwnSms(settings) ? <Message kind="info" text="The bill is also sent by SMS." /> : settings.sms_enabled === '1' && license.kind === 'license' ? (
           <Message kind="info" text={Number(settings.sms_credits_remaining) > 0
             ? `The bill is also sent by SMS (${settings.sms_credits_remaining} left).` : 'No SMS left, so the bill will not be sent by SMS.'} />
         ) : null}

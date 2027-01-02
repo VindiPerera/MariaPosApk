@@ -2,6 +2,7 @@ import type { Database } from '@/db/database';
 import { logAction } from './audit';
 import { isValidInvoicePrefix } from './invoicePrefix';
 import type { Actor } from './permissions';
+import { BILL_SMS, PAYMENT_SMS } from './smsMessages';
 import { syncRestaurantTables } from './tables';
 import { utcNow } from './time';
 
@@ -35,6 +36,8 @@ export const SETTING_DEFAULTS = {
   restaurant_table_count: '0',
   kot_enabled: '1',
   kot_print_separately: '0',
+  /** JSON of category id and BUNS, BEVERAGES or KITCHEN. With Buns or Beverages in it, each gets its own ticket. */
+  kot_category_sections: '{}',
   service_charge_enabled: '0',
   service_charge_type: 'pct',
   service_charge_value: '0',
@@ -64,6 +67,13 @@ export const SETTING_DEFAULTS = {
   scale_port: '4001',
   scale_unit: 'kg',
   sms_credit_payment_enabled: '1',
+  sms_bill_enabled: '1',
+  /** The shop's own SMSLenz account. Without one, the cloud sends the messages. */
+  sms_api_user_id: '',
+  sms_api_key: '',
+  sms_sender_id: '',
+  sms_tpl_bill: BILL_SMS,
+  sms_tpl_credit_payment: PAYMENT_SMS,
   last_backup_at: '',
   // Mobile only
   barcode_paper: 'a4',
@@ -74,6 +84,10 @@ export const SETTING_DEFAULTS = {
   printer_name: '',
   kitchen_printer_address: '',
   kitchen_printer_name: '',
+  kot_buns_printer_address: '',
+  kot_buns_printer_name: '',
+  kot_beverages_printer_address: '',
+  kot_beverages_printer_name: '',
   printer_cut: '1',
   printer_drawer: '0',
   loyalty_enabled: '1',
@@ -167,6 +181,8 @@ function validate(key: SettingKey, value: string) {
     bill_logo_image: [value === '' || (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length <= MAX_LOGO), 'This picture cannot be used. Choose a smaller one.'],
     bill_logo_width_mm: [millimetres(5, 80), 'The logo width must be from 5 to 80 mm.'],
     bill_logo_height_mm: [millimetres(5, 80), 'The logo height must be from 5 to 80 mm.'],
+    sms_tpl_bill: [value !== '' && value.length <= 1000, 'The bill SMS must have 1 to 1000 letters.'],
+    sms_tpl_credit_payment: [value !== '' && value.length <= 1000, 'The payment SMS must have 1 to 1000 letters.'],
     invoice_prefix: [isValidInvoicePrefix(value), 'The bill prefix must be 2 to 6 capital letters or numbers.'],
   };
   const [ok, message] = checks[key] ?? [true, ''];

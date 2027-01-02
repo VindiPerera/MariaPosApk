@@ -1,4 +1,5 @@
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import type { Cell, Table } from './reports';
 
 /** Much more than any attendance sheet. A broken or hostile file must not fill the memory. */
 const MAX_BYTES = 30_000_000;
@@ -67,3 +68,52 @@ export const excelTime = (serial: number) => {
   const minutes = Math.round((serial - Math.floor(serial)) * 1440) % 1440;
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 };
+
+const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+  // Excel refuses a file with these
+  .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
+/** 0 → 'A', 27 → 'AB' */
+const columnName = (at: number): string => (at >= 26 ? columnName(Math.floor(at / 26) - 1) : '') + String.fromCharCode(65 + (at % 26));
+
+const STYLES = { none: 0, title: 1, head: 2, money: 3, total: 4, totalMoney: 5 };
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const LINKS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
+
+/** An Excel file with all tables under each other on one sheet. Amounts stay numbers, and no text is ever a formula. */
+export function writeXlsx(title: string, tables: Table[]): Uint8Array {
+  const rows: string[] = [];
+  const widths: number[] = [];
+  const add = (cells: Cell[], style: (at: number) => number, measure = true) => {
+    const line = rows.length + 1;
+    rows.push(`<row r="${line}">${cells.map((value, at) => {
+      if (value === null || value === '') return '';
+      if (measure) widths[at] = Math.min(Math.max(widths[at] ?? 0, String(value).length + 2), 60);
+      const start = `<c r="${columnName(at)}${line}" s="${style(at)}"`;
+      return typeof value === 'number' ? `${start}><v>${Math.round(value * 1e6) / 1e6}</v></c>` : `${start} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+    }).join('')}</row>`);
+  };
+  add([title], () => STYLES.title, false);
+  for (const t of tables) {
+    const isMoney = (at: number) => t.columns[at]?.kind === 'money';
+    add([], () => 0);
+    add([t.title], () => STYLES.title, false);
+    if (t.note) add([t.note], () => 0, false);
+    add(t.columns.map((c) => c.label), () => STYLES.head);
+    for (const row of t.rows) add(row, (at) => (isMoney(at) ? STYLES.money : STYLES.none));
+    if (t.total) add(t.total, (at) => (isMoney(at) ? STYLES.totalMoney : STYLES.total));
+  }
+  const font = (bold: boolean, size: number) => `<font>${bold ? '<b/>' : ''}<sz val="${size}"/><name val="Calibri"/></font>`;
+  const format = (fontId: number, number: number) => `<xf numFmtId="${number}" fontId="${fontId}" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>`;
+  const files: Record<string, string> = {
+    '[Content_Types].xml': `<Types xmlns="${PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${PACKAGE}/relationships"><Relationship Id="rId1" Type="${LINKS}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml': `<workbook xmlns="${MAIN}" xmlns:r="${LINKS}"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${PACKAGE}/relationships"><Relationship Id="rId1" Type="${LINKS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${LINKS}/styles" Target="styles.xml"/></Relationships>`,
+    // In the order of STYLES. Number format 4 is #,##0.00
+    'xl/styles.xml': `<styleSheet xmlns="${MAIN}"><fonts count="3">${font(false, 11)}${font(true, 11)}${font(true, 14)}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">${[format(0, 0), format(2, 0), format(1, 0), format(0, 4), format(1, 0), format(1, 4)].join('')}</cellXfs></styleSheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${MAIN}">${widths.length ? `<cols>${Array.from(widths, (w = 9, at) => `<col min="${at + 1}" max="${at + 1}" width="${Math.max(w, 9)}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${rows.join('')}</sheetData></worksheet>`,
+  };
+  return zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(HEAD + xml)])));
+}

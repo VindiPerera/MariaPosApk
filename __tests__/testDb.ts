@@ -23,8 +23,15 @@ export async function createTestDb({ empty = false } = {}): Promise<Database> {
   return db;
 }
 
-/** Undoes the newest migration, for a test that pretends to have an older database. */
+/** Undoes the migrations from 008 on, for a test that pretends to have an older database. */
 export const UNDO_008 = `
+DROP TABLE held_orders;
+DROP TABLE sms_pending;
+DROP TABLE sms_log;
+ALTER TABLE products DROP COLUMN kot_enabled;
+ALTER TABLE kot_tickets DROP COLUMN order_type;
+ALTER TABLE kot_tickets DROP COLUMN section;
+ALTER TABLE stock_receipts DROP COLUMN location;
 DROP TABLE warehouse_stock;
 DROP TABLE warehouse_history;
 DROP TABLE stock_transfer_items;

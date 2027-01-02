@@ -30,7 +30,7 @@ export default function PriceCheckScreen() {
         render={(p) => (
           <Card title={`${p.name}  •  ${formatMoney(p.price, settings)}${p.unit ? ` per ${p.unit}` : ''}`}>
             <View style={styles.gap}>
-              {p.wholesale_price > 0 && settings.restaurant_mode !== '1' ? <Body>Wholesale: {formatMoney(p.wholesale_price, settings)}</Body> : null}
+              {p.wholesale_price > 0 ? <Body>Wholesale: {formatMoney(p.wholesale_price, settings)}</Body> : null}
               <Body>Stock: {p.is_unlimited ? 'Unlimited' : `${formatQuantity(p.stock)} ${p.unit ?? ''}`}</Body>
             </View>
           </Card>

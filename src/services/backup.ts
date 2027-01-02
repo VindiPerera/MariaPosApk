@@ -93,6 +93,7 @@ export const copyBackup = (
 const OWN_TABLES = ['active_license', 'trial_period'] as const;
 const OWN_SETTINGS = `('cloud_panel_url', 'sms_enabled', 'sms_credits_remaining', 'cloud_sync_status', 'waiter_link',
   'printer_address', 'printer_name', 'kitchen_printer_address', 'kitchen_printer_name',
+  'kot_buns_printer_address', 'kot_buns_printer_name', 'kot_beverages_printer_address', 'kot_beverages_printer_name',
   'scale_enabled', 'scale_port', 'scale_unit')`;
 
 /** Makes a restored database this phone's own: with its license, and with a new bill prefix. */

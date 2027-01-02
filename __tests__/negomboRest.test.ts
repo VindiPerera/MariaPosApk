@@ -1,6 +1,6 @@
 import type { Database } from '@/db/database';
 import { addToCart, getSellable, getTotals, lineSubtotal, listSellable, type CartLine } from '@/services/cart';
-import { saveCustomer, takeCreditPayment } from '@/services/customers';
+import { getCredit, saveCustomer, takeCreditPayment } from '@/services/customers';
 import { sendKot } from '@/services/kot';
 import { labelsHtml } from '@/services/labels';
 import { activateLicense } from '@/services/license';
@@ -50,7 +50,7 @@ test('packing costs Rs. 20 for each one, on the bill, in the saved sale and in a
   const returnable = await getReturnable(db, saleId);
   expect(getRefund(returnable, { [returnable.lines[0].sale_item_id]: 1 }).total).toBe(110);
   // The kitchen packs a whole takeaway order, so its ticket is not split
-  expect((await sendKot(db, admin, lines, null)).ticket.items[0].is_parcel).toBe(false);
+  expect((await sendKot(db, admin, lines, null)).tickets[0].items[0].is_parcel).toBe(false);
 });
 
 test('products of the category FAVOURITE come first', async () => {
@@ -86,17 +86,19 @@ test('a credit payment is texted once, and not when it is turned off', async () 
   }) as typeof fetch;
   await activateLicense(db, 'shop', 'pw', 'https://cloud.example');
   await checkout(db, admin, settings, { ...order, lines: addToCart([], (await getSellable(db, await product()))!, 5, []), customer: { name: 'Nimal', phone: '0771234567' }, payment: { method: 'credit' } });
+  const before = (await getCredit(db, id)).bills;
+  const payment = { before, method: 'Cash' };
   await takeCreditPayment(db, admin, id, { amount: 200, method: 'cash', notes: '' });
   const on: Settings = { ...settings, sms_enabled: '1' };
-  expect(await sendPaymentSms(db, id, 200, settings)).toBe(false);
-  expect(await sendPaymentSms(db, id, 200, { ...on, sms_credit_payment_enabled: '0' })).toBe(false);
+  expect(await sendPaymentSms(db, id, payment, settings)).toBe('none');
+  expect(await sendPaymentSms(db, id, payment, { ...on, sms_credit_payment_enabled: '0' })).toBe('none');
   expect(sent).toEqual([]);
-  expect(await sendPaymentSms(db, id, 200, on)).toBe(true);
+  expect(await sendPaymentSms(db, id, payment, on)).toBe('sent');
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ phone: '0771234567', type: 'credit' });
-  expect(sent[0].message).toMatch(/Nimal, Bakery received your payment of Rs\. ?200\.00\. Still to pay: Rs\. ?300\.00\./);
+  for (const part of ['received by Bakery', `Invoice: ${before[0].invoice_number}`, 'Customer: Nimal', 'Paid now: Rs.200.00', 'Payment: Cash', 'Bill total: Rs.500.00', 'Total paid: Rs.200.00', 'Balance due: Rs.300.00']) expect(sent[0].message).toContain(part);
   status = 'insufficient_credits';
-  await expect(sendPaymentSms(db, id, 200, on)).rejects.toThrow('no SMS left');
+  await expect(sendPaymentSms(db, id, payment, on)).rejects.toThrow('no SMS left');
 });
 
 test('reads the lines of weighing scales', () => {

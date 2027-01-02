@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Alert, PermissionsAndroid, Platform } from 'react-native';
-import { opensDrawer, printerFor } from '@/services/printing';
+import { opensDrawer, printerFor, type KitchenUse } from '@/services/printing';
 import { billHtml, paperWidth } from '@/services/receipt';
 import type { Bill } from '@/services/sales';
 import type { Settings } from '@/services/settings';
@@ -42,7 +42,7 @@ export async function listPrinters() {
 }
 
 /** Prints a narrow page on the shop's Bluetooth printer, or through Android's print window without one. */
-export function printReceipt(html: string, settings: Settings, options: { kitchen?: boolean; drawer?: boolean } = {}): Promise<void> {
+export function printReceipt(html: string, settings: Settings, options: { kitchen?: KitchenUse; drawer?: boolean } = {}): Promise<void> {
   const address = printerFor(settings, options.kitchen);
   if (!address) return printHtml(html);
   return inTurn(async () => {
@@ -98,9 +98,33 @@ export async function shareLabels(html: string, page: { width: number; height: n
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Share labels' });
 }
 
-export async function shareCsv(name: string, csv: string) {
-  const file = new File(Paths.cache, `${name.replace(/[^a-z0-9-]+/gi, '-')}.csv`);
+/** Shares A4 pages as one picture, e.g. for WhatsApp. */
+export async function sharePicture(html: string) {
+  if (!Printer) throw new Error('Pictures do not work on this device. Share it as a PDF.');
+  const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842 });
+  const pdf = new File(uri);
+  try {
+    const picture = await Printer.toPicture(decodeURIComponent(uri.replace(/^file:\/\//, '')));
+    await Sharing.shareAsync(`file://${picture}`, { mimeType: 'image/png', dialogTitle: 'Share report' });
+  } finally {
+    if (pdf.exists) pdf.delete();
+  }
+}
+
+const inCache = (name: string, ending: string) => {
+  const file = new File(Paths.cache, `${name.replace(/[^a-z0-9-]+/gi, '-')}.${ending}`);
   file.create({ overwrite: true });
+  return file;
+};
+
+export async function shareExcel(name: string, bytes: Uint8Array) {
+  const file = inCache(name, 'xlsx');
+  file.write(bytes);
+  await Sharing.shareAsync(file.uri, { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dialogTitle: 'Share report' });
+}
+
+export async function shareCsv(name: string, csv: string) {
+  const file = inCache(name, 'csv');
   file.write(csv);
   await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Share report' });
 }

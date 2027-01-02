@@ -4,8 +4,9 @@ import { getCredit, getCustomer, takeCreditPayment } from '@/services/customers'
 import { formatMoney } from '@/services/money';
 import { parseNumber } from '@/services/numbers';
 import { creditHtml } from '@/services/receipt';
-import { SETTLE_METHODS, toMoney, type SettleMethod } from '@/services/settlement';
+import { SETTLE_METHODS, type SettleMethod } from '@/services/settlement';
 import { reminderText, sendCreditReminder, sendPaymentSms } from '@/services/sms';
+import { canSms, hasOwnSms } from '@/services/smsMessages';
 import { useApp, useReady, useUser } from '@/stores/app';
 import { AmountRow } from '@/ui/AmountRow';
 import { Body, Button, Card, Choice, Field, Message, Row, Screen, useAction } from '@/ui/components';
@@ -39,7 +40,7 @@ function Credit() {
   const sms = useAction();
   const [sent, setSent] = useState(false);
   const receipt = useAction();
-  const [texted, setTexted] = useState(false);
+  const [texted, setTexted] = useState<Awaited<ReturnType<typeof sendPaymentSms>>>('none');
   const reloadApp = useApp((s) => s.reload);
   if (!data) return <Screen><Message text={loadError} /></Screen>;
 
@@ -58,9 +59,9 @@ function Credit() {
     reload();
     // The payment is saved. An SMS that cannot be sent must not look like a payment that failed.
     void receipt.run(async () => {
-      setTexted(false);
-      const left = (await getCredit(db, id)).owed;
-      setTexted(await sendPaymentSms(db, id, toMoney(credit.owed - left), settings));
+      setTexted('none');
+      const way = method === 'split' ? 'Split' : SETTLE_METHODS.find((m) => m.value === method)!.label;
+      setTexted(await sendPaymentSms(db, id, { before: credit.bills, method: way }, settings));
       await reloadApp();
     });
   });
@@ -77,7 +78,7 @@ function Credit() {
       <Stack.Screen options={{ title: customer.name }} />
       <Card><AmountRow label="Still owes" amount={credit.owed} strong /></Card>
       {receipt.error ? <Message text={`The payment is saved, but no SMS was sent. ${receipt.error}`} /> : null}
-      {texted ? <Message kind="info" text="The payment is saved, and the customer got an SMS." /> : null}
+      {texted === 'none' ? null : <Message kind="info" text={texted === 'sent' ? 'The payment is saved, and the customer got an SMS.' : 'The payment is saved. The SMS could not be sent yet, and is tried again automatically.'} />}
       {credit.bills.length ? (
         <Card title="Take a payment">
           <Choice
@@ -109,11 +110,11 @@ function Credit() {
           ))}
         </Card>
       ) : null}
-      {settings.sms_enabled === '1' && customer.phone && credit.owed > 0 ? (
+      {canSms(settings) && customer.phone && credit.owed > 0 ? (
         <>
           <Message text={sms.error} />
           {sent ? <Message kind="info" text="The reminder was sent." /> : null}
-          <Button title={`Send SMS reminder (${settings.sms_credits_remaining} left)`} variant="secondary" busy={sms.busy} onPress={remind} />
+          <Button title={hasOwnSms(settings) ? 'Send SMS reminder' : `Send SMS reminder (${settings.sms_credits_remaining} left)`} variant="secondary" busy={sms.busy} onPress={remind} />
         </>
       ) : null}
       <Message text={printing.error} />

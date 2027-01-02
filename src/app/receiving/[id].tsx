@@ -22,7 +22,7 @@ export default function DeliveryScreen() {
     <Screen>
       <Stack.Screen options={{ title: delivery.grn_number }} />
       <Card title={delivery.supplier}>
-        <Body>{[delivery.received_at.slice(0, 10), delivery.reference_number].filter(Boolean).join('  •  ')}</Body>
+        <Body>{[delivery.received_at.slice(0, 10), delivery.reference_number, delivery.location === 'warehouse' ? 'Into the Store' : ''].filter(Boolean).join('  •  ')}</Body>
         <AmountRow label="Total" amount={delivery.total} strong />
         <AmountRow label="Paid" amount={delivery.paid} />
         <AmountRow label="Still to pay" amount={delivery.owed} />

@@ -35,7 +35,8 @@ export default function WaiterSettings() {
       </Card>
       {on ? (
         <Card title="On the waiter’s phone">
-          <Body>Install MariaPoS, choose “Use as a waiter phone”, and type:</Body>
+          <Body>Open the phone’s browser and go to the web address below. Or install MariaPoS, choose “Use as a waiter phone”, and type the address and the PIN.</Body>
+          <BigText label="Web address" value={address ? `http://${address}:${WAITER_PORT}` : 'No Wi-Fi'} />
           <BigText label="Address" value={address || 'No Wi-Fi'} />
           <BigText label="PIN" value={settings.waiter_api_pin} />
           <Message kind="info" text={running ? `Ready for orders (port ${WAITER_PORT}).` : 'Not running.'} />

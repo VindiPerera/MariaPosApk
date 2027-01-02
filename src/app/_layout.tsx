@@ -92,6 +92,7 @@ export default function RootLayout() {
           <Stack.Screen name="password" options={{ title: 'Change password' }} />
           <Stack.Screen name="billing/index" options={{ title: 'Billing' }} />
           <Stack.Screen name="billing/prices" options={{ title: 'Price check' }} />
+          <Stack.Screen name="billing/held" options={{ title: 'Bills on hold' }} />
           <Stack.Screen name="billing/cart" options={{ title: 'Bill' }} />
           <Stack.Screen name="billing/pay" options={{ title: 'Payment' }} />
           <Stack.Screen name="billing/bill/[id]" options={{ title: 'Bill' }} />
@@ -179,7 +180,8 @@ export default function RootLayout() {
           <Stack.Screen name="settings/restaurant" options={{ title: 'Restaurant' }} />
           <Stack.Screen name="settings/loyalty" options={{ title: 'Points and promo codes' }} />
           <Stack.Screen name="settings/bank" options={{ title: 'Card and transfer sales' }} />
-          <Stack.Screen name="settings/cloud" options={{ title: 'Cloud sync and SMS' }} />
+          <Stack.Screen name="settings/cloud" options={{ title: 'Cloud sync' }} />
+          <Stack.Screen name="settings/sms" options={{ title: 'SMS' }} />
           <Stack.Screen name="settings/backup" options={{ title: 'Backup and restore' }} />
           <Stack.Screen name="settings/labels" options={{ title: 'Barcode labels' }} />
           <Stack.Screen name="settings/scale" options={{ title: 'Weighing scale' }} />

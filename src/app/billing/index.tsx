@@ -4,9 +4,10 @@ import { useCallback, useState } from 'react';
 import { FlatList, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  chargeFor, FAVOURITE, findByBarcode, getPriceTiers, getTotals, listPopular, listSellable, listSellableVariants, pricesLeft, unitDiscount, type OrderType, type PriceTier, type Sellable,
+  chargeFor, FAVOURITE, findByBarcode, getPriceTiers, getTotals, listPopular, listSellable, listSellableVariants, pricesLeft, unitDiscount, type OrderType, type PriceTier, type Sellable, type StockFilter,
 } from '@/services/cart';
 import { listCategories } from '@/services/categories';
+import { countHeld } from '@/services/heldOrders';
 import { formatMoney } from '@/services/money';
 import { formatQuantity } from '@/services/numbers';
 import { imageUri } from '@/services/productImages';
@@ -17,6 +18,7 @@ import { BarcodeScanner } from '@/ui/BarcodeScanner';
 import { CalculatorSheet } from '@/ui/CalculatorSheet';
 import { confirm } from '@/ui/confirm';
 import { Button, Choice, Field, Message, Row, Toggle, useAction } from '@/ui/components';
+import { ORDER_TYPES } from '@/ui/orderTypes';
 import { QuantitySheet } from '@/ui/QuantitySheet';
 import { Sheet } from '@/ui/Sheet';
 import { ShiftGate } from '@/ui/ShiftGate';
@@ -24,9 +26,7 @@ import { Text } from '@/ui/Text';
 import { colors, radius, shadow, space, useAccent } from '@/ui/theme';
 import { useLoad } from '@/ui/useLoad';
 
-const ORDER_TYPES: { value: OrderType; label: string }[] = [
-  { value: 'dine_in', label: 'Dine in' }, { value: 'takeaway', label: 'Takeaway' }, { value: 'delivery', label: 'Delivery' },
-];
+const STOCK: { value: StockFilter; label: string }[] = [{ value: 'all', label: 'All' }, { value: 'low', label: 'Low stock' }, { value: 'out', label: 'Out of stock' }];
 
 export default function BillingScreen() {
   return <ShiftGate><Billing /></ShiftGate>;
@@ -40,14 +40,16 @@ function Billing() {
   const cart = useCart();
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [stock, setStock] = useState<StockFilter>('all');
   const [scanning, setScanning] = useState(false);
   const [variants, setVariants] = useState<{ name: string; items: Sellable[] } | null>(null);
   const [weighing, setWeighing] = useState<Sellable | null>(null);
   const [prices, setPrices] = useState<{ product: Sellable; tiers: PriceTier[] } | null>(null);
   const [calculating, setCalculating] = useState(false);
   const { error, run } = useAction({ everyTap: true });
-  const loadProducts = useCallback(() => listSellable(db, { search, categoryId }), [db, search, categoryId]);
+  const loadProducts = useCallback(() => listSellable(db, { search, categoryId, stock }), [db, search, categoryId, stock]);
   const { data: popular } = useLoad(useCallback(() => listPopular(db), [db]), { live: true });
+  const { data: held } = useLoad(useCallback(() => countHeld(db), [db]));
   const loadCategories = useCallback(() => listCategories(db), [db]);
   const { data: products, error: loadError } = useLoad(loadProducts, { live: true });
   const { data: categories } = useLoad(loadCategories, { live: true });
@@ -57,13 +59,13 @@ function Billing() {
   const tables = restaurant && settings.table_management_enabled === '1';
   const columns = Math.max(2, Math.floor(width / 180));
   const totals = getTotals(
-    cart.lines, settings, cart.billDiscount, cart.waiveCharge || cart.bill ? null : chargeFor(settings, restaurant ? cart.orderType : null), { extras: cart.extras });
+    cart.lines, settings, cart.billDiscount, chargeFor(settings, restaurant && !cart.bill ? cart.orderType : null, cart), { extras: cart.extras });
 
   const pick = async (product: Sellable) => {
     if (product.has_variants) setVariants({ name: product.name, items: await listSellableVariants(db, product.id) });
     else if (product.unit !== null) setWeighing(product);
     else {
-      const wholesale = cart.wholesale && !restaurant && product.wholesale_price > 0;
+      const wholesale = cart.wholesale && product.wholesale_price > 0;
       const tiers = wholesale || product.is_unlimited ? [] : pricesLeft(useCart.getState().lines, product.id, await getPriceTiers(db, product.id));
       if (tiers.length > 1) setPrices({ product, tiers });
       else await cart.add(product, 1);
@@ -90,7 +92,7 @@ function Billing() {
   const changeType = (orderType: OrderType) => {
     if (orderType === 'dine_in' && tables) router.push('/tables');
     else if (cart.table) cart.reset(orderType); // the order stays on its table
-    else cart.set({ orderType, waiveCharge: false });
+    else cart.set({ orderType, waiveCharge: false, customCharge: null });
   };
 
   return (
@@ -110,6 +112,7 @@ function Billing() {
               <Row icon="receipt-outline" title={`Adding to bill ${cart.bill.invoice_number}`} subtitle={`Paid before: ${formatMoney(cart.bill.total, settings)}. Tap to see it.`} onPress={() => router.push('/billing/cart')} />
             ) : null}
             {restaurant && !cart.bill ? <Choice label="Order" value={cart.orderType} options={ORDER_TYPES} onChange={changeType} /> : null}
+            {held ? <Row icon="pause-circle-outline" title={`Bills on hold: ${held}`} subtitle="Tap to go on with one" onPress={() => router.push('/billing/held')} /> : null}
             {cart.table ? <Row icon="restaurant-outline" title={`Table ${cart.table.number}`} subtitle="Tap to change the table" onPress={() => router.push('/tables')} /> : null}
             <Field
               label="Search name, barcode or bill number" value={search} onChangeText={setSearch} autoCorrect={false} returnKeyType="search"
@@ -140,7 +143,8 @@ function Billing() {
               label="Category" value={String(categoryId ?? '')} onChange={(value) => setCategoryId(Number(value) || null)}
               options={[...chips.filter((c) => c.favourite), { value: '', label: 'All' }, ...chips.filter((c) => !c.favourite)]}
             />
-            {restaurant ? null : <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />}
+            <Choice label="Stock" value={stock} options={STOCK} onChange={setStock} />
+            <Toggle label="Wholesale prices for new items" value={cart.wholesale} onChange={(wholesale) => cart.set({ wholesale })} />
             <Message text={loadError} />
           </View>
         }
@@ -170,7 +174,7 @@ function Billing() {
         <QuantitySheet
           title={weighing.name} unit={weighing.unit}
           unitPrice={(() => {
-            const price = cart.wholesale && !restaurant && weighing.wholesale_price > 0 ? weighing.wholesale_price : weighing.price;
+            const price = cart.wholesale && weighing.wholesale_price > 0 ? weighing.wholesale_price : weighing.price;
             return price - unitDiscount(price, weighing.discount_type, weighing.discount_value);
           })()}
           onSave={(quantity) => cart.add(weighing, quantity)} onClose={() => setWeighing(null)}

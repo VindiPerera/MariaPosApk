@@ -3,6 +3,7 @@ import {
   addToCart, getPriceTiers, getSellable, NO_EXTRAS, type Amount, type CartLine, type Extras, type OrderType, type Sellable,
 } from '@/services/cart';
 import { addCustomItem, customProductId } from '@/services/customItems';
+import { holdOrder, takeHeld } from '@/services/heldOrders';
 import { round6 } from '@/services/numbers';
 import type { OpenBill } from '@/services/sales';
 import type { Actor } from '@/services/permissions';
@@ -18,6 +19,8 @@ interface Order {
   wholesale: boolean;
   billDiscount: Amount | null;
   waiveCharge: boolean;
+  /** A charge typed for this bill, instead of the one in Settings. */
+  customCharge: Amount | null;
   /** Table Bill and Counter Bill. */
   extras: Extras;
   customer: { name: string; phone: string };
@@ -37,6 +40,10 @@ interface CartStore extends Order {
   addAmount: (name: string, amount: number) => Promise<void>;
   openBill: (bill: OpenBill) => Promise<void>;
   openTable: (table: { id: number; number: number }) => Promise<void>;
+  /** Puts the bill aside and starts a new one. `total` is only shown in the list. */
+  hold: (total: number) => Promise<void>;
+  /** Goes on with a bill that was put aside. */
+  resume: (heldId: number) => Promise<void>;
   /** Changes a table's order from outside this screen. Waits its turn, and shows the result if that table is open here. */
   changeTable: (tableId: number, work: () => Promise<CartLine[]>) => Promise<void>;
   /** Work that uses the whole order, such as payment. Nothing else can change the order meanwhile. */
@@ -46,7 +53,7 @@ interface CartStore extends Order {
 }
 
 const EMPTY: Order = {
-  lines: [], orderType: 'takeaway', table: null, orderNumber: null, wholesale: false, billDiscount: null, waiveCharge: false, extras: NO_EXTRAS,
+  lines: [], orderType: 'takeaway', table: null, orderNumber: null, wholesale: false, billDiscount: null, waiveCharge: false, customCharge: null, extras: NO_EXTRAS,
   customer: { name: '', phone: '' }, approvedBy: null, bill: null,
 };
 
@@ -81,9 +88,7 @@ export const useCart = create<CartStore>((set, get) => {
       const { db } = session();
       const [fresh, tiers] = await Promise.all([getSellable(db, product.id), getPriceTiers(db, product.id)]);
       if (!fresh) throw new Error('This product is no longer sold.');
-      const { phase } = useApp.getState();
-      const wholesale = get().wholesale && !(phase.status === 'ready' && phase.settings.restaurant_mode === '1');
-      return addToCart(lines, fresh, quantity, tiers, { wholesale, like, price });
+      return addToCart(lines, fresh, quantity, tiers, { wholesale: get().wholesale, like, price });
     }),
 
     addAmount: (name, amount) => get().change(async (lines) => addCustomItem(lines, await customProductId(session().db), name, amount)),
@@ -102,11 +107,27 @@ export const useCart = create<CartStore>((set, get) => {
       const unsaved = current.table ? [] : current.lines;
       if (unsaved.length && saved.length) throw new Error('This table already has an order. Finish or clear the current bill first.');
       if (unsaved.length) await saveTableOrder(db, user, table.id, unsaved);
-      if (unsaved.length) set({ table, orderType: 'dine_in' });
+      if (unsaved.length) set({ table, orderType: 'dine_in', waiveCharge: false, customCharge: null });
       else set({ ...EMPTY, wholesale: current.wholesale, lines: saved, table, orderType: 'dine_in' });
     }),
 
     alone: (work) => enqueue(work),
+
+    hold: (total) => enqueue(async () => {
+      const { db, user } = session();
+      const { lines, orderType, table, orderNumber, wholesale, billDiscount, waiveCharge, customCharge, extras, customer, approvedBy, bill } = get();
+      if (table) throw new Error('This order already waits on its table.');
+      if (bill) throw new Error(`Bill ${bill.invoice_number} is open. Finish or close it first.`);
+      await holdOrder(db, user, { lines, orderType, orderNumber, wholesale, billDiscount, waiveCharge, customCharge, extras, customer, approvedBy }, total);
+      set({ ...EMPTY, orderType });
+    }),
+
+    resume: (heldId) => enqueue(async () => {
+      const current = get();
+      if (current.bill || (current.lines.length && !current.table)) throw new Error('Finish, hold or clear the current bill first.');
+      // An order on a table stays on the table
+      set({ ...EMPTY, ...(await takeHeld(session().db, heldId)) });
+    }),
 
     changeTable: (tableId, work) => enqueue(async () => {
       const lines = await work();

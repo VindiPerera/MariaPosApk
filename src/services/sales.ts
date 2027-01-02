@@ -12,6 +12,7 @@ import { can, type Actor } from './permissions';
 import type { Settings } from './settings';
 import { otherBillVisible, visible } from './salesLimit';
 import { requireShift } from './shifts';
+import { billRef, billSms, hasOwnSms, queueSms } from './smsMessages';
 import { changeStock } from './stock';
 import { closeOrder } from './tableOrders';
 import { utcNow } from './time';
@@ -40,6 +41,8 @@ export interface CheckoutInput {
   orderNumber: number | null;
   billDiscount: Amount | null;
   waiveCharge: boolean;
+  /** A charge typed for this bill, instead of the one in Settings. */
+  customCharge?: Amount | null;
   customer: { name: string; phone: string };
   promoCode?: string;
   extras?: Extras;
@@ -68,9 +71,10 @@ export async function prepareSale(db: Pick<SqlDriver, 'get'>, actor: Actor, sett
     throw new Error('Choose a table.');
   }
   const mayDiscount = can(actor, 'can_apply_bill_discount') || can(input.approvedBy ?? null, 'can_apply_bill_discount');
-  if (!mayDiscount && (input.billDiscount?.value || input.waiveCharge)) throw new Error('You are not allowed to change the bill total.');
+  if (!mayDiscount && (input.billDiscount?.value || input.waiveCharge || input.customCharge)) throw new Error('You are not allowed to change the bill total.');
   if (input.billDiscount && !(input.billDiscount.value >= 0)) throw new Error('Enter a valid discount.');
-  const charge = input.waiveCharge ? null : chargeFor(settings, orderType);
+  if (input.customCharge && !(input.customCharge.value >= 0 && (input.customCharge.type === 'flat' || input.customCharge.value <= 100))) throw new Error('Enter a valid charge.');
+  const charge = chargeFor(settings, orderType, input);
   const promo = input.promoCode?.trim() ? await findPromo(db, input.promoCode) : null;
   const points = input.points ?? 0;
   if (!(points >= 0)) throw new Error('Enter valid points.');
@@ -130,6 +134,15 @@ export async function saveSale(tx: SqlDriver, actor: Actor, settings: Settings, 
     const order = await tx.get<{ id: number }>("SELECT id FROM table_orders WHERE table_id = ? AND status = 'open'", [table.id]);
     if (!order) throw new Error('This table was already billed.');
     await closeOrder(tx, order.id, 'billed', saleId);
+  }
+  // With an account of its own the shop sends the bill itself. Otherwise the cloud does, when the sale is synced.
+  if (phone && hasOwnSms(settings) && settings.sms_bill_enabled === '1') {
+    const info = (await tx.get<{ date: string; cashier: string }>(
+      "SELECT s.sale_date AS date, COALESCE(NULLIF(u.full_name, ''), u.username, '') AS cashier FROM sales s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = ?", [saleId]))!;
+    await queueSms(tx, { ref: billRef(invoice), type: 'bill', phone, message: billSms({
+      ...info, invoice, customer: name, items: lines.map((l) => ({ name: l.product_name, quantity: l.quantity, amount: lineSubtotal(l) })),
+      discount: totals.discount, tax: totals.tax, total: totals.total, method: PAYMENT_LABELS[payment.method], paid: paid.received, balance: paid.balance,
+    }, settings) });
   }
   await logAction(tx, actor, 'SALE', { type: 'sale', id: invoice, details: `Total ${saved.total}${extrasOf(extras).map((x) => `, ${EXTRA_LABELS[x.label]} ${x.amount} not in sales`).join('')}, ${payment.method}, ${name || WALK_IN}${promo ? `, promo ${input.promoCode!.trim().toUpperCase()}` : ''}${input.approvedBy ? `, discount approved by ${input.approvedBy.username}` : ''}` });
   return saleId;
@@ -372,9 +385,9 @@ export async function addToBill(
 /** The bill to show a table before it pays. Nothing is saved. */
 export async function getProvisionalBill(
   db: Database, actor: Actor, settings: Settings,
-  input: Pick<CheckoutInput, 'lines' | 'orderType' | 'table' | 'orderNumber' | 'billDiscount' | 'waiveCharge' | 'customer' | 'extras'>,
+  input: Pick<CheckoutInput, 'lines' | 'orderType' | 'table' | 'orderNumber' | 'billDiscount' | 'waiveCharge' | 'customCharge' | 'customer' | 'extras'>,
 ): Promise<Bill> {
-  const charge = input.waiveCharge ? null : chargeFor(settings, input.orderType);
+  const charge = chargeFor(settings, input.orderType, input);
   const totals = getTotals(input.lines, settings, input.billDiscount, charge, { extras: input.extras });
   const taxes = await db.all<{ id: number; name: string; split_mode: string }>('SELECT id, name, split_mode FROM tax_classes');
   const now = await db.get<{ now: string }>("SELECT datetime('now', 'localtime') AS now");

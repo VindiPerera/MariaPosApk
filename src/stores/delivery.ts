@@ -6,14 +6,17 @@ import { useApp } from './app';
 interface DeliveryDraft {
   supplier: { id: number; name: string } | null;
   lines: ReceiveLine[];
-  set: (changes: Partial<Pick<DeliveryDraft, 'supplier' | 'lines'>>) => void;
+  /** Where the goods go. */
+  location: 'shop' | 'warehouse';
+  set: (changes: Partial<Pick<DeliveryDraft, 'supplier' | 'lines' | 'location'>>) => void;
   reset: () => void;
 }
 
 export const useDelivery = create<DeliveryDraft>((set) => ({
-  supplier: null, lines: [],
+  // The Store first, as on the desktop
+  supplier: null, lines: [], location: 'warehouse',
   set: (changes) => set(changes),
-  reset: () => set({ supplier: null, lines: [] }),
+  reset: () => set({ supplier: null, lines: [], location: 'warehouse' }),
 }));
 
 // The next person to sign in must not find someone else's list

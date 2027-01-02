@@ -6,6 +6,7 @@ import type { Actor } from './permissions';
 import { allocate, isDay, settleSql, takeFromDrawer, toMoney, type SettleMethod, settleParts, type SettlePart } from './settlement';
 import { getOpenShift } from './shifts';
 import { changeStock, requireInventory, requireWholeQuantity } from './stock';
+import { addToStoreStock } from './store';
 import { utcNow } from './time';
 
 export interface SupplierInput { name: string; contact_person: string; phone: string; email: string; address: string; notes: string }
@@ -67,9 +68,11 @@ function checkPayment(payment: SupplierPayment) {
 /** Saves one delivery: stock, batches, costs, the payment, and what is still owed. Returns its batch id. */
 export async function receiveStock(db: Database, actor: Actor, input: {
   supplierId: number; lines: ReceiveLine[]; receivedOn: string; reference: string; notes: string; payment: SupplierPayment;
+  /** Where the goods go. Goods in the Store are sold after a transfer to the shop. */
+  location?: 'shop' | 'warehouse';
 }): Promise<string> {
   requireInventory(actor);
-  const { lines, payment } = input;
+  const { lines, payment, location = 'shop' } = input;
   if (!lines.length) throw new Error('Add at least one product.');
   if (!isDay(input.receivedOn)) throw new Error('Enter the date as YYYY-MM-DD.');
   for (const l of lines) {
@@ -102,11 +105,11 @@ export async function receiveStock(db: Database, actor: Actor, input: {
       await requireWholeQuantity(tx, l.productId, l.quantity);
       const { lastInsertRowId: receiptId } = await tx.run(
         `INSERT INTO stock_receipts (supplier_id, product_id, quantity, unit_cost, unit_price, total_cost, payment_method, amount_paid,
-           cheque_passing_date, reference_number, grn_number, notes, user_id, received_at, batch_id, updated_at, uuid)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cheque_passing_date, reference_number, grn_number, notes, user_id, received_at, batch_id, updated_at, uuid, location)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [supplier.id, l.productId, l.quantity, l.unitCost, l.unitPrice, costs[i], payment.method,
           i === lines.length - 1 ? toMoney(paid - perLine * i) : perLine, paid > 0 && payment.method === 'cheque' ? payment.chequeDate : null,
-          input.reference.trim(), grn, input.notes.trim(), actor.id, receivedAt, batchId, utcNow(), randomUUID()],
+          input.reference.trim(), grn, input.notes.trim(), actor.id, receivedAt, batchId, utcNow(), randomUUID(), location],
       );
       firstReceipt ||= receiptId;
       if (old.cost !== l.unitCost) {
@@ -114,12 +117,20 @@ export async function receiveStock(db: Database, actor: Actor, input: {
           l.productId, old.cost, l.unitCost, utcNow(), actor.id,
         ]);
       }
-      // The product shows the newest price. Stock already on the shelf keeps its own price until it is sold.
-      await tx.run('UPDATE products SET cost = ?, price = ?, updated_at = ? WHERE id = ?', [l.unitCost, l.unitPrice, utcNow(), l.productId]);
-      await changeStock(tx, {
-        productId: l.productId, quantity: l.quantity, type: 'addition', reason: `${grn} from ${supplier.name}`, userId: actor.id,
-        batch: { receiptId, receivedAt, lot: l.lot.trim() || null, expiry: l.expiry || null },
-      });
+      if (location === 'warehouse') {
+        // The shop keeps its price, because nothing new is on the shelf yet
+        await tx.run('UPDATE products SET cost = ?, updated_at = ? WHERE id = ?', [l.unitCost, utcNow(), l.productId]);
+        await addToStoreStock(tx, actor, l.productId, {
+          quantity: l.quantity, cost: l.unitCost, reference: grn, reason: [l.lot.trim() && `Lot ${l.lot.trim()}`, l.expiry && `Expires ${l.expiry}`].filter(Boolean).join(', '),
+        });
+      } else {
+        // The product shows the newest price. Stock already on the shelf keeps its own price until it is sold.
+        await tx.run('UPDATE products SET cost = ?, price = ?, updated_at = ? WHERE id = ?', [l.unitCost, l.unitPrice, utcNow(), l.productId]);
+        await changeStock(tx, {
+          productId: l.productId, quantity: l.quantity, type: 'addition', reason: `${grn} from ${supplier.name}`, userId: actor.id,
+          batch: { receiptId, receivedAt, lot: l.lot.trim() || null, expiry: l.expiry || null },
+        });
+      }
       await tx.run(
         `INSERT INTO product_suppliers (product_id, supplier_id, is_primary, uuid, updated_at)
          SELECT ?1, ?2, NOT EXISTS (SELECT 1 FROM product_suppliers WHERE product_id = ?1 AND is_primary = 1 AND deleted = 0), ?3, ?4
@@ -146,7 +157,7 @@ export async function receiveStock(db: Database, actor: Actor, input: {
         [batchId, supplier.id, total, paid, remaining, paid > 0 ? 'partial' : 'pending', randomUUID(), utcNow()],
       );
     }
-    await logAction(tx, actor, 'STOCK_RECEIVE', { type: 'grn', id: grn, details: `${supplier.name}: ${lines.length} item(s), total ${total}, paid ${paid}` });
+    await logAction(tx, actor, 'STOCK_RECEIVE', { type: 'grn', id: grn, details: `${supplier.name}${location === 'warehouse' ? ' into the Store' : ''}: ${lines.length} item(s), total ${total}, paid ${paid}` });
     return batchId;
   });
 }
@@ -228,11 +239,11 @@ export async function clearCheque(db: Database, actor: Actor, id: number): Promi
 
 export interface Delivery {
   batch_id: string; grn_number: string; reference_number: string; supplier: string; received_at: string; notes: string;
-  items: number; total: number; paid: number; owed: number;
+  items: number; total: number; paid: number; owed: number; location: 'shop' | 'warehouse';
 }
 const DELIVERY = `
   SELECT r.batch_id, MAX(r.grn_number) AS grn_number, MAX(COALESCE(r.reference_number, '')) AS reference_number, s.name AS supplier,
-    MIN(r.received_at) AS received_at, MAX(COALESCE(r.notes, '')) AS notes, COUNT(*) AS items, SUM(r.total_cost) AS total,
+    MIN(r.received_at) AS received_at, MAX(COALESCE(r.notes, '')) AS notes, COUNT(*) AS items, SUM(r.total_cost) AS total, MAX(COALESCE(r.location, 'shop')) AS location,
     COALESCE((SELECT remaining_amount FROM supplier_credit_bills b WHERE b.batch_id = r.batch_id AND b.deleted = 0), 0) AS owed
   FROM stock_receipts r JOIN suppliers s ON s.id = r.supplier_id WHERE r.deleted = 0`;
 const withPaid = (d: Omit<Delivery, 'paid'>): Delivery => ({ ...d, paid: toMoney(d.total - d.owed) });

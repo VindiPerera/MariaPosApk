@@ -12,7 +12,7 @@ test('creates every retail and restaurant table and index', async () => {
   const rows = await db.all<{ type: string; n: number }>(
     "SELECT type, COUNT(*) AS n FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' GROUP BY type",
   );
-  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 53, index: 90 });
+  expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toEqual({ table: 56, index: 90 });
 });
 
 test('seeds default rows once and creates no default login', async () => {

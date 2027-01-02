@@ -16,6 +16,8 @@ export interface PrintJob {
 interface PrinterNative {
   getPairedDevices(): Promise<PairedDevice[]>;
   print(job: PrintJob): Promise<void>;
+  /** Makes one PNG of all pages of a PDF, and returns its path. */
+  toPicture(pdf: string): Promise<string>;
 }
 
 /** Bluetooth receipt printers (ESC/POS). null where the native part is missing, such as in tests. */

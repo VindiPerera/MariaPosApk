@@ -7,6 +7,7 @@ import { CUSTOMERS_SCHEMA } from './004_customers';
 import { CLOUD_SALES_SCHEMA } from './006_cloud_sales';
 import { PARCEL_LINES_SCHEMA } from './007_parcel_lines';
 import { NEGOMBO_SCHEMA } from './008_negombo';
+import { HELD_ORDERS_SCHEMA } from './009_held_orders';
 import { removeOldCategories, seedDefaults } from './seed';
 
 type Migration = (tx: SqlDriver) => Promise<void>;
@@ -24,6 +25,7 @@ const MIGRATIONS: Migration[] = [
   (tx) => tx.exec(CLOUD_SALES_SCHEMA),
   (tx) => tx.exec(PARCEL_LINES_SCHEMA),
   (tx) => tx.exec(NEGOMBO_SCHEMA),
+  (tx) => tx.exec(HELD_ORDERS_SCHEMA),
 ];
 
 export const LATEST_VERSION = MIGRATIONS.length;

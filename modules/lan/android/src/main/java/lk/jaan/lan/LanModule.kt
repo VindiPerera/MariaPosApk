@@ -24,6 +24,10 @@ import kotlin.concurrent.thread
 
 private class LanException(message: String, cause: Throwable? = null) : CodedException(message, cause)
 
+private class Answer(val status: Int, val body: String, val type: String = JSON)
+
+private const val JSON = "application/json; charset=utf-8"
+
 private class Message(val firstLine: String, val headers: Map<String, String>, val body: String)
 
 /**
@@ -35,7 +39,7 @@ class LanModule : Module() {
   private var workers: ExecutorService? = null
   private var scaleServer: ServerSocket? = null
   private val scales: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
-  private val waiting = ConcurrentHashMap<String, CompletableFuture<Pair<Int, String>>>()
+  private val waiting = ConcurrentHashMap<String, CompletableFuture<Answer>>()
 
   override fun definition() = ModuleDefinition {
     Name("Lan")
@@ -43,8 +47,8 @@ class LanModule : Module() {
 
     AsyncFunction("start") { port: Int -> start(port) }
     AsyncFunction("stop") { stop() }
-    Function("respond") { id: String, status: Int, body: String ->
-      waiting.remove(id)?.complete(Pair(status, body))
+    Function("respond") { id: String, status: Int, body: String, contentType: String ->
+      waiting.remove(id)?.complete(Answer(status, body, contentType))
       Unit
     }
     Function("getAddress") { address() }
@@ -178,9 +182,10 @@ class LanModule : Module() {
       client.soTimeout = 10_000
       val request = read(BufferedInputStream(client.getInputStream()), needsLength = true)
       val parts = request.firstLine.split(" ")
-      val (status, body) = if (parts.size < 2) Pair(400, "{}") else ask(client, request, parts)
-      val bytes = body.toByteArray()
-      val head = "HTTP/1.1 $status OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+      val answer = if (parts.size < 2) Answer(400, "{}") else ask(client, request, parts)
+      val bytes = answer.body.toByteArray()
+      val head = "HTTP/1.1 ${answer.status} OK\r\nContent-Type: ${answer.type}\r\nContent-Length: ${bytes.size}\r\n" +
+        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
       client.getOutputStream().apply {
         write(head.toByteArray() + bytes)
         flush()
@@ -190,9 +195,9 @@ class LanModule : Module() {
     }
   }
 
-  private fun ask(client: Socket, request: Message, parts: List<String>): Pair<Int, String> {
+  private fun ask(client: Socket, request: Message, parts: List<String>): Answer {
     val id = UUID.randomUUID().toString()
-    val answer = CompletableFuture<Pair<Int, String>>()
+    val answer = CompletableFuture<Answer>()
     waiting[id] = answer
     sendEvent(
       "onRequest",
@@ -208,7 +213,7 @@ class LanModule : Module() {
     return try {
       answer.get(20, TimeUnit.SECONDS)
     } catch (_: Exception) {
-      Pair(503, "{\"error\":\"The main phone did not answer. Open MariaPoS on it.\"}")
+      Answer(503, "{\"error\":\"The main phone did not answer. Open MariaPoS on it.\"}")
     } finally {
       waiting.remove(id)
     }

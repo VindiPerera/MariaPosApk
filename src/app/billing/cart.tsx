@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { billedPrice, PARCEL_FEE, CHARGE_LABELS, chargeFor, EXTRA_LABELS, getTotals, lineSubtotal, lowerQuantity, setLineDiscount, type Amount, type CartLine, type Extras } from '@/services/cart';
+import { billedPrice, PARCEL_FEE, CHARGE_LABELS, chargeFor, chargeKind, EXTRA_LABELS, getTotals, lineSubtotal, lowerQuantity, setLineDiscount, type Amount, type CartLine, type Extras } from '@/services/cart';
 import { formatMoney } from '@/services/money';
 import { formatQuantity, parseNumber, round6 } from '@/services/numbers';
 import { can } from '@/services/permissions';
@@ -39,12 +39,14 @@ export default function CartScreen() {
   const [discounting, setDiscounting] = useState<CartLine | 'bill' | null>(null);
   const orderType = settings.restaurant_mode === '1' ? cart.orderType : null;
   const { bill } = cart;
-  const charge = bill ? null : chargeFor(settings, orderType);
-  const totals = getTotals(cart.lines, settings, cart.billDiscount, cart.waiveCharge ? null : charge, { extras: cart.extras });
+  const kind = bill ? null : chargeKind(settings, orderType);
+  const charge = bill ? null : chargeFor(settings, orderType, cart);
+  const totals = getTotals(cart.lines, settings, cart.billDiscount, charge, { extras: cart.extras });
   const mayDiscountBill = can(user, 'can_apply_bill_discount') || can(cart.approvedBy, 'can_apply_bill_discount');
   const mayDiscountItems = can(user, 'can_apply_item_discount') || can(cart.approvedBy, 'can_apply_item_discount');
   // Asks a manager first when this person may not give the discount
   const [typingExtras, setTypingExtras] = useState(false);
+  const [charging, setCharging] = useState(false);
   const [asking, setAsking] = useState<CartLine | 'bill' | null>(null);
   const discount = (what: CartLine | 'bill') => ((what === 'bill' ? mayDiscountBill : mayDiscountItems) ? setDiscounting(what) : setAsking(what));
 
@@ -111,14 +113,24 @@ export default function CartScreen() {
             <Button title="Table Bill / Counter Bill" variant="secondary" onPress={() => setTypingExtras(true)} />
           </>
         )}
-        {mayDiscountBill && charge ? (
-          <Toggle label={CHARGE_LABELS[charge.kind]} value={!cart.waiveCharge} onChange={(on) => cart.set({ waiveCharge: !on })} />
+        {mayDiscountBill && kind ? (
+          <>
+            <Toggle
+              label={CHARGE_LABELS[kind]} value={!!charge}
+              onChange={(on) => {
+                cart.set({ waiveCharge: !on });
+                if (on && !chargeFor(settings, orderType, { customCharge: cart.customCharge })) setCharging(true);
+              }}
+            />
+            <Button title={`Change the ${CHARGE_LABELS[kind].toLowerCase()}`} variant="secondary" onPress={() => setCharging(true)} />
+          </>
         ) : null}
       </Card>
       <Message text={action.error || items.error} />
       {kot.enabled ? <Button title="Send to kitchen" variant="secondary" onPress={() => void run(kot.send)} busy={busy} disabled={!kot.unsent} /> : null}
       {orderType && !bill ? <Button title="Print bill before payment" variant="secondary" onPress={provisional} disabled={busy} /> : null}
       <Button title={`Pay ${formatMoney(totals.total, settings)}`} onPress={pay} disabled={busy || !cart.lines.length} />
+      {bill || cart.table ? null : <Button title="Hold this bill" variant="secondary" onPress={() => void run(async () => { await cart.hold(totals.total); router.back(); })} disabled={busy || !cart.lines.length} />}
       <Button title={bill ? 'Close without adding' : cart.table ? 'Cancel table order' : 'Clear bill'} variant="danger" onPress={clear} disabled={busy} />
 
       {asking ? (
@@ -136,6 +148,13 @@ export default function CartScreen() {
             await setQuantity(editing, quantity);
           }}
           onClose={() => setEditing(null)}
+        />
+      ) : null}
+      {charging && kind ? (
+        <ChargeSheet
+          title={CHARGE_LABELS[kind]} onClose={() => setCharging(false)}
+          initial={charge ?? { type: settings[`${kind}_charge_type`] === 'pct' ? 'pct' : 'flat', value: Number(settings[`${kind}_charge_value`]) || 0 }}
+          onSave={(customCharge) => cart.set({ customCharge, waiveCharge: !customCharge.value })}
         />
       ) : null}
       {typingExtras ? <ExtrasSheet initial={cart.extras} onSave={(extras) => cart.set({ extras })} onClose={() => setTypingExtras(false)} /> : null}
@@ -157,6 +176,29 @@ export default function CartScreen() {
         />
       ) : null}
     </Screen>
+  );
+}
+
+function ChargeSheet({ title, initial, onSave, onClose }: { title: string; initial: Amount; onSave: (charge: Amount) => void; onClose: () => void }) {
+  const [type, setType] = useState(initial.type);
+  const [value, setValue] = useState(initial.value ? String(initial.value) : '');
+  const { error, run } = useAction();
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <Body>Only for this bill. The next one uses the charge from Settings again.</Body>
+      <Choice label="Type" value={type} options={[{ value: 'pct', label: 'Percent (%)' }, { value: 'flat', label: 'Fixed amount' }]} onChange={setType} />
+      <Field label={type === 'pct' ? 'Percent' : 'Amount'} value={value} onChangeText={setValue} keyboardType="decimal-pad" />
+      <Message text={error} />
+      <Button
+        title="Save"
+        onPress={() => run(async () => {
+          const number = parseNumber(value, title);
+          if (type === 'pct' && number > 100) throw new Error('The charge cannot be more than 100%.');
+          onSave({ type, value: number });
+          onClose();
+        })}
+      />
+    </Sheet>
   );
 }
 

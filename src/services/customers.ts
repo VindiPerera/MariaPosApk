@@ -112,6 +112,26 @@ export const listDebtors = (db: Database, search = '') =>
      GROUP BY c.id ORDER BY owed DESC`, [likeOf(search)],
   );
 
+export type CreditStatus = 'all' | 'pending' | 'partial' | 'paid';
+export interface CreditBillRow { id: number; sale_id: number; customer_id: number | null; customer: string; phone: string; invoice_number: string; created_at: string; total_amount: number; paid_amount: number; remaining: number; status: Exclude<CreditStatus, 'all'> }
+/** Every credit bill of these days (YYYY-MM-DD, both included), paid ones too. A sales limit hides bills here as in the sales history. */
+export async function listCreditBills(
+  db: Database, filter: { search: string; status: CreditStatus; from: string; to: string }, limit = 100, salesLimit?: SalesLimit | null,
+) {
+  const from = `FROM credit_bills b JOIN ${visible(salesLimit).sales} s ON s.id = b.sale_id LEFT JOIN customers c ON c.id = b.customer_id
+    WHERE b.deleted = 0 AND b.created_at >= ?1 AND b.created_at < date(?2, '+1 day') AND (?3 = 'all' OR b.status = ?3)
+      AND (COALESCE(c.name, b.customer_name, '') LIKE ?4 ESCAPE '\\' OR COALESCE(c.phone, b.customer_phone, '') LIKE ?4 ESCAPE '\\' OR s.invoice_number LIKE ?4 ESCAPE '\\')`;
+  const params = [filter.from, filter.to, filter.status, likeOf(filter.search)];
+  const [rows, totals] = await Promise.all([
+    db.all<CreditBillRow>(
+      `SELECT b.id, b.sale_id, b.customer_id, COALESCE(c.name, b.customer_name, '') AS customer, COALESCE(c.phone, b.customer_phone, '') AS phone, s.invoice_number,
+         b.created_at, b.total_amount, b.paid_amount, b.remaining_amount AS remaining, b.status ${from} ORDER BY b.created_at DESC, b.id DESC LIMIT ?5`, [...params, limit]),
+    db.get<{ count: number; total: number; paid: number; owed: number }>(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(b.total_amount), 0) AS total, COALESCE(SUM(b.paid_amount), 0) AS paid, COALESCE(SUM(b.remaining_amount), 0) AS owed ${from}`, params),
+  ]);
+  return { rows, totals: totals! };
+}
+
 export interface CreditBill { id: number; sale_id: number; invoice_number: string; created_at: string; total_amount: number; paid_amount: number; remaining: number }
 export interface CreditPayment { id: number; amount: number; payment_method: string; payment_date: string; notes: string; cashier: string; invoice_number: string }
 

@@ -2,13 +2,12 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { reportHtml } from '@/services/receipt';
-import { formatCell, getReport, isReportKey, REPORTS, reportCsv, type Cell, type ReportKey, type Table } from '@/services/reports';
+import { formatCell, getReport, isReportKey, REPORTS, type Cell, type ReportKey, type Table } from '@/services/reports';
 import type { Settings } from '@/services/settings';
 import { useReady, useUser } from '@/stores/app';
-import { Button, Message, Screen, useAction } from '@/ui/components';
+import { Message, Screen } from '@/ui/components';
 import { dayFromToday } from '@/ui/dates';
-import { printHtml, shareA4, shareCsv } from '@/ui/print';
+import { ShareTables } from '@/ui/ShareTables';
 import { Text } from '@/ui/Text';
 import { Bars } from '@/ui/Bars';
 import { colors, space } from '@/ui/theme';
@@ -31,7 +30,6 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
   // The days are kept with the numbers, so a print never shows other days than its numbers
   const { data, error } = useLoad(useCallback(
     async () => (valid || !dated ? { from, to, tables: await getReport(db, user, reportKey, { from, to }) } : null), [db, user, reportKey, dated, from, to, valid]));
-  const { busy, error: shareError, run } = useAction();
   const items = useMemo(() => (data?.tables ?? []).flatMap((table): Item[] => [
     { kind: 'title', table },
     ...(table.chart && table.rows.length > 1 ? [{ kind: 'bars', table } as Item] : []),
@@ -39,7 +37,6 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
     ...(table.total && table.rows.length ? [{ kind: 'total', table, cells: table.total } as Item] : []),
   ]), [data]);
   const period = !data ? '' : !dated ? dayFromToday() : data.from === data.to ? data.from : `${data.from} to ${data.to}`;
-  const html = () => reportHtml(title, period, data!.tables, settings);
 
   return (
     <>
@@ -53,13 +50,9 @@ function Report({ reportKey }: { reportKey: ReportKey }) {
         ListHeaderComponent={(
           <View style={styles.header}>
             {dated ? picker : null}
-            <Message text={error || shareError} />
+            <Message text={error} />
             {data ? (
-              <>
-                <Button title="Share as PDF" onPress={() => run(() => shareA4(html()))} busy={busy} />
-                <Button title="Share for Excel (CSV)" variant="secondary" disabled={busy} onPress={() => run(() => shareCsv(`${title} ${period}`, reportCsv(`${title} ${period}`, data.tables)))} />
-                <Button title="Print" variant="secondary" disabled={busy} onPress={() => run(async () => { await printHtml(html()); })} />
-              </>
+              <ShareTables title={title} period={period} load={async () => data.tables} />
             ) : null}
           </View>
         )}
